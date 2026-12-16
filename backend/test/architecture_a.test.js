@@ -342,3 +342,68 @@ test('Architecture A: Production fail-fast rejects identical USER_JWT_SECRET and
     /SECURITY_CONFIG_ERROR.*distinct ADMIN_JWT_SECRET and USER_JWT_SECRET/,
   );
 });
+
+test('Architecture A: Admin Backend blocks GUEST login, blocks self-register, and blocks refresh after demotion to STAFF', async () => {
+  const { adminApp, cleanup } = await createArchitectureAPair();
+  try {
+    // 1. GUEST must NEVER receive admin tokens on Admin Backend (even when guest demo is enabled)
+    const guestRes = await adminApp.inject({
+      method: 'POST',
+      url: '/api/v1/auth/guest',
+    });
+    assert.equal(guestRes.statusCode, 403);
+    assert.equal(guestRes.json().error, 'ADMIN_GUEST_FORBIDDEN');
+
+    // 2. Self-registration is forbidden on Admin Backend (must use User Backend port 4000)
+    const regRes = await adminApp.inject({
+      method: 'POST',
+      url: '/api/v1/auth/register',
+      payload: {
+        fullName: 'Unauthorized Admin Registrant',
+        email: 'evil.admin.reg@example.com',
+        password: 'StrongPassword123!',
+        confirmPassword: 'StrongPassword123!',
+      },
+    });
+    assert.equal(regRes.statusCode, 403);
+    assert.equal(regRes.json().error, 'ADMIN_REGISTER_FORBIDDEN');
+
+    // 3. Manager logs into Admin Backend, Owner demotes Manager to STAFF, Manager refresh is rejected 403
+    const ownerOnAdmin = (
+      await adminApp.inject({
+        method: 'POST',
+        url: '/api/v1/auth/login',
+        payload: { email: 'owner@smartinventory.app', password: DEMO_PASSWORD },
+      })
+    ).json();
+    const mgrOnAdmin = (
+      await adminApp.inject({
+        method: 'POST',
+        url: '/api/v1/auth/login',
+        payload: { email: 'manager@smartinventory.app', password: DEMO_PASSWORD },
+      })
+    ).json();
+
+    const demoteRes = await adminApp.inject({
+      method: 'PATCH',
+      url: '/api/v1/workspaces/ws_apex/members/mem_apex_mgr',
+      headers: {
+        authorization: `Bearer ${ownerOnAdmin.accessToken}`,
+        'x-workspace-id': 'ws_apex',
+      },
+      payload: { role: 'STAFF' },
+    });
+    assert.equal(demoteRes.statusCode, 200);
+
+    const refreshRes = await adminApp.inject({
+      method: 'POST',
+      url: '/api/v1/auth/refresh',
+      payload: { refreshToken: mgrOnAdmin.refreshToken },
+    });
+    assert.equal(refreshRes.statusCode, 403);
+    assert.equal(refreshRes.json().error, 'ADMIN_ACCESS_REQUIRED');
+  } finally {
+    await cleanup();
+  }
+});
+

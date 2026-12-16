@@ -17,6 +17,7 @@ import 'services/http_rest_api_service.dart';
 import 'services/offline_sync_engine.dart';
 import 'services/secure_storage_service.dart';
 import 'services/service_contracts.dart';
+import 'viewmodels/admin_portal_viewmodel.dart';
 import 'viewmodels/auth_workspace_viewmodel.dart';
 import 'viewmodels/inventory_viewmodel.dart';
 import 'viewmodels/operations_viewmodel.dart';
@@ -36,6 +37,7 @@ List<SingleChildWidget> buildSmartInventoryProviders({
   IInventoryRepository? repository,
   IAuthService? authService,
   IRestApiService? apiService,
+  HttpRestApiService? adminApiService,
   ConnectivityServiceImpl? connectivityService,
   DeviceFeaturesService? deviceFeaturesService,
   bool useLiveHttpTransport = false,
@@ -54,6 +56,7 @@ List<SingleChildWidget> buildSmartInventoryProviders({
 
   late final IAuthService auth;
   HttpRestApiService? httpApi;
+  HttpRestApiService? adminHttpApi = adminApiService;
   SimulatedOfflineRestApiService? simulatedApi;
   late final IRestApiService effectiveApi;
 
@@ -69,20 +72,31 @@ List<SingleChildWidget> buildSmartInventoryProviders({
         AuthServiceImpl(
           secureStorage: storage,
           httpApi: httpApi,
-          allowLocalFallback: httpApi == null,
+          adminHttpApi: adminHttpApi,
+          allowLocalFallback: httpApi == null && adminHttpApi == null,
         );
   } else if (useLiveHttpTransport) {
     late AuthServiceImpl liveAuth;
+    // Architecture A: User Backend (port 4000) receives ONLY `smart-inventory-user` tokens
     httpApi = HttpRestApiService(
       baseUri: Uri.parse(kDefaultApiBaseUrl),
       bearerTokenProvider: () async {
-        final session = await liveAuth.getCurrentSession();
+        final session = await liveAuth.getSessionForRealm(AuthRealm.user);
+        return session?.accessToken;
+      },
+    );
+    // Architecture A: Independent Admin Backend (port 4001) receives ONLY `smart-inventory-admin` tokens
+    adminHttpApi ??= HttpRestApiService(
+      baseUri: Uri.parse(kDefaultAdminApiBaseUrl),
+      bearerTokenProvider: () async {
+        final session = await liveAuth.getSessionForRealm(AuthRealm.admin);
         return session?.accessToken;
       },
     );
     liveAuth = AuthServiceImpl(
       secureStorage: storage,
       httpApi: httpApi,
+      adminHttpApi: adminHttpApi,
       allowLocalFallback: false,
     );
     auth = authService ?? liveAuth;
@@ -92,7 +106,11 @@ List<SingleChildWidget> buildSmartInventoryProviders({
     effectiveApi = simulatedApi;
     auth =
         authService ??
-        AuthServiceImpl(secureStorage: storage, allowLocalFallback: true);
+        AuthServiceImpl(
+          secureStorage: storage,
+          adminHttpApi: adminHttpApi,
+          allowLocalFallback: true,
+        );
   }
 
   final syncEngine = OfflineSyncEngine(
@@ -124,6 +142,9 @@ List<SingleChildWidget> buildSmartInventoryProviders({
         allowQaRoleSimulation: allowQaRoleSimulation,
       ),
     ),
+    ChangeNotifierProvider<AdminPortalViewModel>(
+      create: (_) => AdminPortalViewModel(adminHttpApi: adminHttpApi),
+    ),
     ChangeNotifierProvider<InventoryViewModel>(
       create: (_) => InventoryViewModel(repository: repo),
     ),
@@ -136,6 +157,7 @@ List<SingleChildWidget> buildSmartInventoryProviders({
         syncEngine: syncEngine,
         connectivity: connectivity,
         httpApi: httpApi,
+        adminHttpApi: adminHttpApi,
         simulatedApi: simulatedApi,
         deviceFeatures: deviceFeatures,
         secureStorage: storage,

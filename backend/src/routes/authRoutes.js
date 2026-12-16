@@ -141,6 +141,13 @@ export function registerAuthRoutes(app, { db, env }) {
   });
 
   app.post('/api/v1/auth/register', async (request, reply) => {
+    if (env.serviceRole === 'admin') {
+      throw new DomainError(
+        403,
+        'ADMIN_REGISTER_FORBIDDEN',
+        'Self-registration is not permitted on the Independent Admin Backend. Register via the User Backend (port 4000).',
+      );
+    }
     const body = request.body || {};
     const fullName = String(body.fullName ?? body.displayName ?? '').trim();
     const email = String(body.email || '').trim().toLowerCase();
@@ -250,6 +257,13 @@ export function registerAuthRoutes(app, { db, env }) {
 
   app.post('/api/v1/auth/guest', async (request, reply) => {
     checkLoginRateLimit(`guest:${request.ip}`, 60, 60_000);
+    if (env.serviceRole === 'admin') {
+      throw new DomainError(
+        403,
+        'ADMIN_GUEST_FORBIDDEN',
+        'GUEST accounts are strictly prohibited from accessing the Independent Admin Backend.',
+      );
+    }
     // SEC-03: Block Guest Demo access and auto-seeding when disabled (default in production)
     if (!env.enableGuestDemo) {
       throw new DomainError(
@@ -313,6 +327,13 @@ export function registerAuthRoutes(app, { db, env }) {
     const user = (await db.queryOne('SELECT id, email, display_name, is_active FROM users WHERE id = ?', [stored.user_id]));
     if (!user || !user.is_active) {
       throw new DomainError(401, 'USER_DISABLED', 'User account is disabled.');
+    }
+    if (env.serviceRole === 'admin' && !await hasAdminBackendAccess(db, user.id)) {
+      throw new DomainError(
+        403,
+        'ADMIN_ACCESS_REQUIRED',
+        'Administrator access was revoked or downgraded. Re-authenticate with an authorized account.',
+      );
     }
 
     // Rotate refresh token (revoke old session & paired access token, issue new)

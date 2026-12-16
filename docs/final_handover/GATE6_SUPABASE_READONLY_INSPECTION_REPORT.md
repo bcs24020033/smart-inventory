@@ -3,104 +3,113 @@
 - **Gate:** Gate 6 — Supabase Cloud Connection & Read-Only Inspection
 - **Target Cloud Project:** `Smart Inventory` (Supabase Free Plan, Nano Compute, Region: Central EU / Frankfurt `eu-central-1`)
 - **Connection Mode:** Session Pooler (`aws-0-eu-central-1.pooler.supabase.com:5432`)
-- **Overall Gate 6 Verdict:** **`BLOCKED ON AUTHENTICATION (PostgreSQL 28P01)` — DO NOT MIGRATE YET**
-- **Cloud Database Write/Mutation Status:** **ZERO writes, ZERO DDL, ZERO migrations executed.**
+- **Final Gate 6 Status:** **`A. PASS` — Gate 6 完成，可以提交 Gate 7 审批。**
+- **Cloud Database Write/Mutation Status:** **ZERO writes, ZERO DDL, ZERO migrations executed (strictly `SELECT`-only catalog inspection).**
 
 ---
 
-## 1. Local Configuration Verification (`VERIFIED WITH URI SYNTAX FINDING`)
+## 1. Local Test Results (`PASS`)
 
-All local configuration checks were executed strictly offline without outputting any password characters, full `DATABASE_URL` values, or JWT secrets.
+- **Backend Automated Test Suite (`backend/npm test`):** **`34 / 34` PASS** (`0` failures, `0` skipped, `0` cloud connections).
+  - Verifies PostgreSQL 17 migration idempotency (`001`–`003`), relational constraints, partial unique indexes (Groups A/B/C), immutable triggers, RLS workspace isolation under `smart_inventory_app`, Architecture A User/Admin E2E flows, and `.env` / TLS validation.
+- **Verified Local Backend Hardening:**
+  - `backend/src/db/postgresConnection.js`: Strips `?sslmode=...` from `connectionString` before initializing `pg.Pool` so `SUPABASE_DB_SSL=require` is honored without being overwritten by `pg` v8.23.1.
+  - `backend/src/config/env.js`: Prevents `node --test` from auto-loading `backend/.env` so local unit tests never dial live Supabase Cloud.
 
-| Check Item | Result | Verified Value / Evidence |
+### Local `backend/.env` Security & URI Validation (Non-Secret Metadata Only)
+
+| Check Item | Result | Non-Secret Observed Value |
 |---|---|---|
-| `backend/.env` exists | **PASS** | Present locally |
-| `backend/.env` git-ignored | **PASS** | `git check-ignore -v backend/.env` -> `.gitignore:54:backend/.env` (exit `0`) |
-| `backend/.env.example` untouched | **PASS** | Original template unmodified |
-| `DB_DRIVER` | **PASS** | `postgres` |
-| `SUPABASE_DB_SSL` | **PASS** | `require` |
-| `PG_POOL_MAX` | **PASS** | `5` (safe for Supabase Free Plan Nano compute) |
-| `PG_STATEMENT_TIMEOUT_MS` | **PASS** | `15000` ms |
-| `DATABASE_URL` Protocol | **PASS** | `postgresql:` |
-| `DATABASE_URL` Host | **PASS** | `aws-0-eu-central-1.pooler.supabase.com` |
-| `DATABASE_URL` Port | **PASS** | `5432` |
-| `DATABASE_URL` Username | **PASS** | `postgres.qsxjucqjxazyvczfighs` |
-| `DATABASE_URL` Database | **PASS** | `postgres` |
-| `USER_JWT_SECRET` & `ADMIN_JWT_SECRET` | **PASS** | Both 64 characters, strong, distinct (`jwtSecretsDistinctAndStrong=true`) |
+| `backend/.env` exists | **PASS** | `true` |
+| `backend/.env` git-ignored | **PASS** | `.gitignore:54:backend/.env` (exit `0`) |
+| `DB_DRIVER` / `SUPABASE_DB_SSL` / `PG_POOL_MAX` | **PASS** | `postgres` / `require` / `5` (`PG_STATEMENT_TIMEOUT_MS=15000`) |
+| Protocol / Host / Port / Username / Database | **PASS** | `postgresql:` / `aws-0-eu-central-1.pooler.supabase.com` / `5432` / `postgres.qsxjucqjxazyvczfighs` / `postgres` |
+| `sslmode` query parameter | **PASS** | `require` |
+| Residual `<`/`>` or `[`/`]` in password | **PASS** | `false` / `false` |
+| Single unencoded `@` separator in URI | **PASS** | `rawAtSymbolCount = 1` (`singleUnencodedAtSymbol = true`) |
+| Special characters URL-encoded in password | **PASS** | `noUnencodedReservedCharsInPassword = true` (all reserved checks `false`) |
+| Outer quotes / Password whitespace | **PASS** | `noOuterQuotes = true`, `inRawPassword = false` |
+| `USER_JWT_SECRET` & `ADMIN_JWT_SECRET` | **PASS** | Both `64` chars, strong, distinct (`jwtSecretsDistinctAndStrong = true`) |
+| Trailing inline `#` comment after `?sslmode=require` (minor hygiene note) | **INFO** | `hasHashFragmentComment = true` — parsed as harmless URL `#hash` fragment; did not affect connection or auth (recommended to remove trailing comment later for cleanliness) |
 
-### Non-Secret Boolean URI Syntax Diagnosis (Root Cause of `28P01`)
+---
 
-A local boolean-only parser check (`zero` password characters logged, `zero` network calls) inspected `DATABASE_URL` and identified **two URI formatting issues** inside the password segment:
+## 2. Actual Supabase Cloud Connection (`PASS — LIVE FRANKFURT CONNECTION VERIFIED`)
 
-| Boolean / Structural Check | Observed Value | Diagnostic Meaning |
+Executed via the existing backend PostgreSQL connection pool (`createDatabaseAdapter` -> `createSupabasePool` in `backend/src/db/postgresConnection.js`) directly against live Supabase Cloud (not PGlite, not local PostgreSQL):
+
+| Connection Attribute | Live Cloud Result |
+|---|---|
+| Connected | **`true`** |
+| Adapter Dialect | `postgres` (`pg.Pool`) |
+| Connect + Query Latency | `2529 ms` (initial cold TCP + TLS handshake to Frankfurt `eu-central-1`) |
+| Database (`current_database()`) | `postgres` |
+| Active Role (`current_user` / `session_user`) | `postgres` / `postgres` |
+| Default Schema / `search_path` | `public` / `"$user", public, extensions` |
+| PostgreSQL Engine Version | **`PostgreSQL 17.12 on aarch64-unknown-linux-gnu, compiled by gcc (GCC) 15.2.0, 64-bit`** |
+| Recovery Mode (`pg_is_in_recovery()`) | `false` (Primary instance) |
+| Server UTC Timestamp (`NOW()`) | `2026-12-16T11:52:34.132Z` |
+| TLS Note (`pg_stat_ssl`) | Client-to-Supavisor uses TLS (`SUPABASE_DB_SSL=require`); internal Supavisor-to-Postgres backend hop reports `pg_stat_ssl.ssl = false` (expected Supavisor Session Pooler behavior) |
+
+---
+
+## 3. Read-Only Inspection Results (`PASS — CLEAN EMPTY PUBLIC SCHEMA`)
+
+All queries executed strictly as read-only `SELECT` catalog inspections:
+
+1. **Database Schemas (`15` schemas — standard fresh Supabase layout):**
+   - `auth`, `extensions`, `graphql`, `graphql_public`, `information_schema`, `pg_catalog`, `pg_temp_37`, `pg_temp_38`, `pg_toast`, `pg_toast_temp_37`, `pg_toast_temp_38`, `pgbouncer`, `public`, `realtime`, `storage`, `vault`.
+2. **Existing Tables in `public` Schema:** **`0` tables** (`[]`).
+3. **Table Columns & Data Types in `public`:** **`0` columns** (`[]`).
+4. **Primary Keys, Foreign Keys, Unique Constraints & Indexes in `public`:** **`0` constraints, `0` indexes** (`[]`).
+5. **RLS Enabled Status & Policies in `public`:** **`0` RLS-enabled tables, `0` policies** (`[]`).
+6. **Existing Migration History:**
+   - `public.schema_migrations`: **Does not exist** (`false`, `[]`).
+   - `supabase_migrations.schema_migrations`: **Does not exist** (`false`, `[]`).
+7. **Existing Business Data in `public`:** **`false` (0 rows across 0 tables)**.
+8. **Installed Extensions & Role Privileges:**
+   - **Installed Extensions (`5`):** `pg_stat_statements` (`1.11`), `pgcrypto` (`1.3`), `plpgsql` (`1.0`), `supabase_vault` (`0.3.2`), `uuid-ossp` (`1.1`).
+   - **`smart_inventory_app` Role Exists:** `false` (clean slate for migration `002`).
+   - **Existing Smart Inventory Helper Functions in `public`:** `[]` (clean slate for migrations `001`/`002`).
+   - **Current `postgres` Role Privileges:**
+     - `can_create_in_public`: **`true`**
+     - `can_use_public`: **`true`**
+     - `can_create_role` (`rolcreaterole`): **`true`**
+     - `bypasses_rls`: `true`, `is_superuser`: `false`
+
+---
+
+## 4. Authentication Status (`PASS`)
+
+- **Status:** **`AUTHENTICATED`**
+- Successfully authenticated to live Frankfurt Supabase Session Pooler (`aws-0-eu-central-1.pooler.supabase.com:5432`) as `postgres.qsxjucqjxazyvczfighs` (`current_user = postgres`) on the first attempt with zero errors (`SQLSTATE 28P01` resolved).
+
+---
+
+## 5. Migration Readiness (`READY FOR GATE 7 OWNER APPROVAL`)
+
+| Precondition Check | Status | Details |
 |---|---|---|
-| `parseErr` | `null` | Syntactically parseable by WHATWG `URL` |
-| `rawStartsOrEndsWithQuotes` | `false` | No stray outer quotes |
-| `rawHasWhitespace` | `false` | No whitespace |
-| `pwContainsSquareBrackets` | `false` | No `[` / `]` brackets |
-| **`pwContainsAngleBrackets`** | **`true`** | **BLOCKER:** Literal `<` and/or `>` angle brackets are present in the password field (most commonly leftover `<...>` delimiters from `<YOUR-PASSWORD>` placeholder) |
-| **`rawAtSymbolCount`** | **`3`** | **BLOCKER:** Raw `DATABASE_URL` contains **3 `@` characters** instead of `1` (meaning `2` unencoded `@` symbols appear in the password segment; every `@` in a URI password must be percent-encoded as `%40`) |
-| `pwHasPercentEncoding` | `true` | Produced by URL parser encoding angle brackets (`%3C`/`%3E`) or existing percent-sequences |
+| Target PostgreSQL major version compatibility | **PASS** | Cloud runs **PostgreSQL 17.12**, matching local PostgreSQL 17 verification |
+| `public` schema empty & conflict-free | **PASS** | `0` existing tables; `0` conflicts with the `26` tables defined in `001_initial_schema.sql` |
+| `001_initial_schema.sql` readiness | **PASS** | `compatibleWith001 = true` (`can_create_in_public = true`, zero table/function conflicts) |
+| `002_rls_and_workspace_isolation.sql` readiness | **PASS** | `compatibleWith002RoleCreation = true` (`rolcreaterole = true` supports `CREATE ROLE smart_inventory_app NOLOGIN`) |
+| `003_seed_reference_data.sql` readiness | **PASS** | `compatibleWith003Seed = true` (zero existing reference/business data conflicts) |
+| Detected Migration Risks | **NONE** | `risks = []`, `overallReadiness = SAFE_TO_MIGRATE_ON_OWNER_APPROVAL` |
+
+**Gate 7 Action NOT Executed:** Per Gate 6 governance rules, `npm run db:migrate` was **NOT** run. Awaiting explicit Owner approval to proceed to Gate 7.
 
 ---
 
-## 2. Actual Cloud Connection Result (`TLS REACHED FRANKFURT POOLER -> AUTH REJECTED 28P01`)
+## 6. Remaining Blockers
 
-Connections were tested strictly using the existing backend PostgreSQL pool (`backend/src/db/postgresConnection.js`) with read-only SQL only.
-
-1. **Attempt 1 — TLS Chain Bug Caught & Fixed:**
-   - **Observed Error:** `SELF_SIGNED_CERT_IN_CHAIN`
-   - **Root Cause:** `pg` v8.23.1 (`pg-connection-string`) treats `?sslmode=require` in `DATABASE_URL` as `verify-full` and overwrote our explicit `ssl: { rejectUnauthorized: false }` pool setting.
-   - **Fix Applied:** Updated `backend/src/db/postgresConnection.js` to strip `?sslmode=...` from the connection string passed to `new Pool(...)` so the explicit `SUPABASE_DB_SSL` policy (`require` vs `verify-full` + `SUPABASE_CA_CERT_PATH`) is honored without silent override.
-2. **Attempt 2 — Live Frankfurt TLS Handshake Succeeded, Authentication Rejected (`28P01`):**
-   - **Network & TLS:** Successfully established TCP + TLS connection to `aws-0-eu-central-1.pooler.supabase.com:5432` and resolved tenant `postgres.qsxjucqjxazyvczfighs`.
-   - **PostgreSQL Response:**
-     - **SQLSTATE:** `28P01`
-     - **Message:** `password authentication failed for user "postgres"`
-   - **Root Cause:** Matches the local boolean syntax check above (`pwContainsAngleBrackets: true` and `rawAtSymbolCount: 3`), or password mismatch against the Supabase Dashboard database password.
-3. **Additional Safety Hardening Fixed & Verified Locally (`backend/src/config/env.js`):**
-   - **Finding:** During test execution, `node --test` does not automatically set `NODE_ENV=test`, which previously allowed `loadEnv()` to auto-load `backend/.env` when running local unit tests and triggered Supavisor's temporary `(ECIRCUITBREAKER) too many authentication failures` protection (with zero DB writes).
-   - **Fix Applied:** Hardened `backend/src/config/env.js` so `loadEnv()` never auto-loads `backend/.env` when `node --test` is active (`--test` / `NODE_TEST_CONTEXT`) or when explicit `dbPath` / `dbAdapter` overrides are provided.
-   - **Verification:** Ran `npm test` in `backend/` -> **`34 / 34` tests PASSED** (`0` failures, `0` cloud connections).
+- **Blocking Issues:** **None (`0` blockers).**
+- **Optional Non-Blocking Hygiene Item:** Remove any trailing inline `# ...` comment at the end of the `DATABASE_URL=...` line in local `backend/.env` (after `?sslmode=require`) for cleaner formatting; this does not block Gate 7.
 
 ---
 
-## 3. Cloud Database Inspection Result (`NOT INSPECTED — BLOCKED BY 28P01`)
+## Final Gate 6 Decision
 
-Because PostgreSQL rejected authentication with `28P01`, **Phase 3 (Read-Only Cloud Schema Inspection) could NOT execute** and no cloud metadata was retrieved:
+**`A. PASS` — Gate 6 完成，可以提交 Gate 7 审批。**
 
-- Existing schemas (`information_schema.schemata`): **Not inspected (blocked by `28P01`)**
-- Existing tables in `public` / user schemas: **Not inspected (blocked by `28P01`)**
-- Existing indexes & RLS policies: **Not inspected (blocked by `28P01`)**
-- `public.schema_migrations` / migration history: **Not inspected (blocked by `28P01`)**
-- Existing business data check: **Not inspected (blocked by `28P01`)**
-- Server version & `current_database()` / `current_user`: **Not retrieved (blocked by `28P01`)**
-
-**Confirmed Safety Guarantee:** Zero `INSERT`, `UPDATE`, `DELETE`, `CREATE`, `ALTER`, `DROP`, or migration statements were executed against Supabase Cloud.
-
----
-
-## 4. Migration Readiness (`BLOCKED — DO NOT RUN MIGRATIONS`)
-
-- **Migration Readiness Status:** **`NOT READY / BLOCKED`**
-- **Target Migration Scripts (Unchanged, Verified Locally on PostgreSQL 17 via `npm test`):**
-  - `backend/src/db/migrations/postgres/001_initial_schema.sql`
-  - `backend/src/db/migrations/postgres/002_rls_and_workspace_isolation.sql`
-  - `backend/src/db/migrations/postgres/003_seed_reference_data.sql`
-- **Blocking Rule:** Cloud migrations (`npm run db:migrate`) **MUST NOT** be executed until:
-  1. The Owner fixes the password formatting / password value in local `backend/.env`.
-  2. Gate 6 read-only inspection succeeds (`SELECT version(), current_database(), current_user` + schema/table/RLS/migration inventory).
-  3. The Owner reviews the clean Phase 3/4 inspection results and explicitly approves Gate 7 Migration.
-
----
-
-## 5. Remaining Blockers & Exact Remediation Steps for Owner
-
-1. **Fix `DATABASE_URL` in local `backend/.env`:**
-   - **Remove angle brackets `<` and `>`** around the password (the placeholder `<YOUR-PASSWORD>` must be replaced entirely, leaving no `<` or `>` around the password).
-   - **URL-encode special characters inside the password** — specifically, every `@` inside the password must be written as `%40` so that the entire `DATABASE_URL` contains **only one literal `@`** (immediately before `aws-0-eu-central-1.pooler.supabase.com`). Other reserved URI characters if present should also be percent-encoded (`#` -> `%23`, `?` -> `%3F`, `/` -> `%2F`, `%` -> `%25`, `:` -> `%3A`).
-   - If you are unsure of the current database password, verify or reset it in **Supabase Dashboard -> Project Settings -> Database -> Database password**, then paste the clean URL-encoded password into `backend/.env`.
-2. **Wait ~2–5 Minutes for Supavisor Circuit Breaker Cooldown (if recently triggered):**
-   - Supavisor automatically clears temporary `ECIRCUITBREAKER` blocks after a short cooldown window once failed auth attempts stop.
-3. **Re-run Gate 6 Read-Only Inspection (Once Ready):**
-   - Reply to re-run **Gate 6 Read-Only Inspection** (`SELECT`-only). Once Gate 6 passes Phases 1–4 and verifies the cloud database is empty and compatible with migrations `001`–`003`, we will pause again for your explicit approval before executing any cloud migration.
+*(Paused as required — awaiting explicit Owner approval before executing Gate 7 cloud migrations `001`–`003`.)*

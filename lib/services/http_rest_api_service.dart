@@ -14,10 +14,16 @@ import 'service_contracts.dart';
 
 typedef BearerTokenProvider = Future<String?> Function();
 
-/// Compile-time configurable backend URL (defaults to Android emulator host).
+/// Compile-time configurable User Backend URL (defaults to Android emulator host port 4000).
 const String kDefaultApiBaseUrl = String.fromEnvironment(
   'API_BASE_URL',
   defaultValue: 'http://10.0.2.2:4000/api/v1',
+);
+
+/// Compile-time configurable Independent Admin Backend URL (defaults to Android emulator host port 4001).
+const String kDefaultAdminApiBaseUrl = String.fromEnvironment(
+  'ADMIN_API_BASE_URL',
+  defaultValue: 'http://10.0.2.2:4001/api/v1',
 );
 
 /// Explicit debug-only flag for QA simulation tools (AUD-CRIT-03: default false).
@@ -55,6 +61,34 @@ class HttpRestApiService implements IRestApiService {
     required Map<String, Object?> body,
     String? workspaceId,
     bool requireAuth = false,
+  }) => _sendJson(
+    method: 'POST',
+    path: path,
+    body: body,
+    workspaceId: workspaceId,
+    requireAuth: requireAuth,
+  );
+
+  /// Sends a JSON PATCH (used by Admin Portal for member role updates & workspace status).
+  Future<Map<String, Object?>> patchJson({
+    required String path,
+    required Map<String, Object?> body,
+    String? workspaceId,
+    bool requireAuth = true,
+  }) => _sendJson(
+    method: 'PATCH',
+    path: path,
+    body: body,
+    workspaceId: workspaceId,
+    requireAuth: requireAuth,
+  );
+
+  Future<Map<String, Object?>> _sendJson({
+    required String method,
+    required String path,
+    required Map<String, Object?> body,
+    String? workspaceId,
+    bool requireAuth = false,
   }) async {
     final token = requireAuth ? await bearerTokenProvider() : null;
     if (requireAuth && (token == null || token.isEmpty)) {
@@ -66,7 +100,7 @@ class HttpRestApiService implements IRestApiService {
     }
     final uri = resolveEndpointUri(path);
     try {
-      final req = await _client.postUrl(uri).timeout(timeout);
+      final req = await _client.openUrl(method, uri).timeout(timeout);
       if (token != null && token.isNotEmpty) {
         req.headers.set('Authorization', 'Bearer $token');
       }

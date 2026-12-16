@@ -1,10 +1,11 @@
-# Smart Inventory Backend — Production Container Image
-# Uses Node.js 24 LTS Alpine (includes built-in node:sqlite without native C++ build toolchains)
+# Smart Inventory Architecture A Backend — Production Container Image
+# Supports both User Backend (`node src/server.js`, port 4000) and
+# Independent Admin Backend (`node src/adminServer.js`, port 4001) on Supabase PostgreSQL 17.
 FROM node:24-alpine AS runtime
 
 WORKDIR /app
 
-# Create non-root runtime user and persistent data/uploads directories
+# Create non-root runtime user and local storage directories
 RUN addgroup -S appgroup && adduser -S appuser -G appgroup \
     && mkdir -p /data /uploads \
     && chown -R appuser:appgroup /app /data /uploads
@@ -13,14 +14,17 @@ COPY package.json package-lock.json* ./
 RUN npm ci --omit=dev && npm cache clean --force
 
 COPY src ./src
+COPY supabase ./supabase
 
 ENV NODE_ENV=production \
     HOST=0.0.0.0 \
     PORT=4000 \
-    DB_PATH=/data/smart_inventory.db \
+    DB_DRIVER=postgres \
+    SUPABASE_DB_SSL=require \
+    PG_POOL_MAX=5 \
     UPLOAD_DIR=/uploads
 
-EXPOSE 4000
+EXPOSE 4000 4001
 
 USER appuser
 

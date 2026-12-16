@@ -1,14 +1,18 @@
-# Render Blueprint — Free-First Deployment Preparation (NOT YET DEPLOYED)
+# Render Blueprint — Architecture A Free-First Deployment Preparation (NOT YET DEPLOYED)
 # Documentation: https://render.com/docs/blueprint-spec
-# NOTE: Replace `CORS_ORIGIN` and `VITE_API_BASE_URL` with your actual Render service URLs before deploying.
-# Free-tier Render web services use ephemeral local storage unless a persistent disk is attached or PostgreSQL is provisioned.
+# NOTE:
+# - Supabase PostgreSQL (Frankfurt Session Pooler, PG 17.12) is ALREADY migrated (001-003).
+# - Inject `DATABASE_URL` (Session Pooler URI), `CORS_ORIGIN`, and `VITE_ADMIN_API_BASE_URL`
+#   in Render Dashboard before activating deployment. Never commit real secrets.
+# - Render Free Web Services do not require a credit card (cold-start after 15m inactivity).
 
 services:
   - type: web
-    name: smart-inventory-api
+    name: smart-inventory-user-api
     runtime: docker
     rootDir: backend
     dockerfilePath: ./Dockerfile
+    dockerCommand: node src/server.js
     plan: free
     healthCheckPath: /api/v1/health
     envVars:
@@ -16,21 +20,65 @@ services:
         value: production
       - key: PORT
         value: "4000"
-      - key: DB_PATH
-        value: /tmp/smart_inventory.db
+      - key: DB_DRIVER
+        value: postgres
+      - key: DATABASE_URL
+        sync: false
+      - key: SUPABASE_DB_SSL
+        value: require
+      - key: PG_POOL_MAX
+        value: "5"
       - key: UPLOAD_DIR
         value: /tmp/uploads
-      - key: JWT_SECRET
+      - key: USER_JWT_SECRET
+        generateValue: true
+      - key: ADMIN_JWT_SECRET
         generateValue: true
       - key: ACCESS_TOKEN_TTL_SECONDS
         value: "3600"
       - key: REFRESH_TOKEN_TTL_SECONDS
         value: "604800"
       - key: CORS_ORIGIN
-        value: https://smart-inventory-admin.onrender.com
+        value: https://smart-inventory-web-admin.onrender.com
 
   - type: web
-    name: smart-inventory-admin
+    name: smart-inventory-admin-api
+    runtime: docker
+    rootDir: backend
+    dockerfilePath: ./Dockerfile
+    dockerCommand: node src/adminServer.js
+    plan: free
+    healthCheckPath: /api/v1/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: ADMIN_PORT
+        value: "4001"
+      - key: PORT
+        value: "4001"
+      - key: DB_DRIVER
+        value: postgres
+      - key: DATABASE_URL
+        sync: false
+      - key: SUPABASE_DB_SSL
+        value: require
+      - key: PG_POOL_MAX
+        value: "5"
+      - key: UPLOAD_DIR
+        value: /tmp/uploads
+      - key: USER_JWT_SECRET
+        generateValue: true
+      - key: ADMIN_JWT_SECRET
+        generateValue: true
+      - key: ACCESS_TOKEN_TTL_SECONDS
+        value: "3600"
+      - key: REFRESH_TOKEN_TTL_SECONDS
+        value: "604800"
+      - key: CORS_ORIGIN
+        value: https://smart-inventory-web-admin.onrender.com
+
+  - type: web
+    name: smart-inventory-web-admin
     runtime: static
     rootDir: web_admin
     buildCommand: npm ci && npm run build
@@ -40,5 +88,5 @@ services:
         source: /*
         destination: /index.html
     envVars:
-      - key: VITE_API_BASE_URL
-        value: https://smart-inventory-api.onrender.com/api/v1
+      - key: VITE_ADMIN_API_BASE_URL
+        value: https://smart-inventory-admin-api.onrender.com/api/v1

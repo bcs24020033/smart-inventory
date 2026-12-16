@@ -32,11 +32,17 @@ class InMemorySecureStorageService implements ISecureStorageService {
 
 class AuthServiceImpl implements IAuthService {
   static const String _sessionStorageKey = 'smart_inventory_auth_session_v1';
+  static const String _adminSessionStorageKey =
+      'smart_inventory_admin_session_v1';
+  static const String _activeRealmStorageKey =
+      'smart_inventory_active_auth_realm_v1';
   static const String guestDemoWorkspaceId = 'ws_guest_demo';
   static const String guestDemoUserId = 'usr_guest_demo';
+  static const Set<String> _adminEligibleRoles = {'OWNER', 'ADMIN', 'MANAGER'};
 
   final ISecureStorageService _secureStorage;
   final HttpRestApiService? _httpApi;
+  final HttpRestApiService? _adminHttpApi;
   final bool _allowLocalFallback;
   final String _defaultUserId;
   final DateTime Function() _now;
@@ -50,6 +56,7 @@ class AuthServiceImpl implements IAuthService {
   AuthServiceImpl({
     required this._secureStorage,
     this._httpApi,
+    this._adminHttpApi,
     this._allowLocalFallback = false,
     this._defaultUserId = 'usr_owner_01',
     DateTime Function()? clock,
@@ -60,12 +67,26 @@ class AuthServiceImpl implements IAuthService {
   List<Map<String, dynamic>> get lastServerWorkspaces =>
       List.unmodifiable(_lastServerWorkspaces);
 
-  /// Hydrates current user & authoritative server workspace memberships via `/auth/me`.
+  HttpRestApiService? _apiForRealm(AuthRealm realm) =>
+      realm == AuthRealm.admin ? _adminHttpApi : _httpApi;
+
+  /// Returns the current session ONLY if it belongs to [requiredRealm].
+  /// Prevents User JWTs from being sent to Port 4001 and Admin JWTs from being sent to Port 4000.
+  Future<AuthSession?> getSessionForRealm(AuthRealm requiredRealm) async {
+    final session = await getCurrentSession();
+    if (session == null || session.realm != requiredRealm) return null;
+    if (requiredRealm == AuthRealm.admin && session.isGuest) return null;
+    return session;
+  }
+
+  /// Hydrates current user & authoritative server workspace memberships via `/auth/me`
+  /// on the realm-appropriate backend (Port 4000 for user, Port 4001 for admin).
   Future<bool> refreshAccountFromServer() async {
-    if (_httpApi == null) return false;
     final session = await getCurrentSession();
     if (session == null) return false;
-    final json = await _httpApi.get(
+    final api = _apiForRealm(session.realm);
+    if (api == null) return false;
+    final json = await api.get(
       workspaceId: session.activeWorkspaceId ?? '',
       path: '/auth/me',
     );
@@ -77,10 +98,19 @@ class AuthServiceImpl implements IAuthService {
       _lastEmail = userMap['email'] as String?;
     }
     if (json['workspaces'] is List) {
-      _lastServerWorkspaces = (json['workspaces'] as List)
+      final parsed = (json['workspaces'] as List)
           .whereType<Map>()
           .map((m) => Map<String, dynamic>.from(m))
           .toList();
+      _lastServerWorkspaces = session.realm == AuthRealm.admin
+          ? parsed
+                .where(
+                  (w) => _adminEligibleRoles.contains(
+                    (w['role'] as String? ?? '').toUpperCase(),
+                  ),
+                )
+                .toList()
+          : parsed;
       return true;
     }
     return false;
@@ -88,16 +118,34 @@ class AuthServiceImpl implements IAuthService {
 
   Future<AuthSession?> _readPersistedSession() async {
     try {
-      final raw = await _secureStorage.read(_sessionStorageKey);
-      if (raw == null || raw.isEmpty) return null;
+      final activeRealmRaw = await _secureStorage.read(_activeRealmStorageKey);
+      final preferredAdmin = activeRealmRaw == 'admin';
+      final raw = await _secureStorage.read(
+        preferredAdmin ? _adminSessionStorageKey : _sessionStorageKey,
+      );
+      if (raw == null || raw.isEmpty) {
+        // Fallback to the legacy user session key if active realm pointer wasn't stored yet.
+        if (preferredAdmin) return null;
+        return null;
+      }
       final decoded = jsonDecode(raw) as Map<String, dynamic>;
+      final realm = decoded['realm'] == 'admin'
+          ? AuthRealm.admin
+          : AuthRealm.user;
+      final isGuest = decoded['isGuest'] == true;
+      if (realm == AuthRealm.admin && isGuest) {
+        await _clearLocalSessionOnly();
+        return null;
+      }
       return AuthSession(
         userId: decoded['userId'] as String,
         accessToken: decoded['accessToken'] as String,
         refreshToken: decoded['refreshToken'] as String?,
         activeWorkspaceId: decoded['activeWorkspaceId'] as String?,
         expiresAt: DateTime.parse(decoded['expiresAt'] as String),
-        isGuest: decoded['isGuest'] == true,
+        isGuest: isGuest,
+        realm: realm,
+        audience: decoded['audience'] as String?,
       );
     } catch (_) {
       // Do not log raw storage contents/credentials on parse failure.
@@ -111,6 +159,8 @@ class AuthServiceImpl implements IAuthService {
     _lastNetworkRefreshFailureAt = null;
     try {
       await _secureStorage.delete(_sessionStorageKey);
+      await _secureStorage.delete(_adminSessionStorageKey);
+      await _secureStorage.delete(_activeRealmStorageKey);
     } catch (_) {
       debugPrint('AuthServiceImpl: failed to clear persisted session.');
     }
@@ -203,6 +253,74 @@ class AuthServiceImpl implements IAuthService {
       activeWorkspaceId: null,
       expiresAt: now.add(const Duration(hours: 12)),
       isGuest: false,
+      realm: AuthRealm.user,
+    );
+    await _persistSession(session);
+    return session;
+  }
+
+  /// Authenticates an authorized administrator (`OWNER`, `ADMIN`, or `MANAGER`)
+  /// exclusively against the Independent Admin Backend (port 4001, `smart-inventory-admin`).
+  /// Normal users (`STAFF`) and `GUEST` accounts are strictly rejected.
+  Future<AuthSession> signInAsAdmin({
+    required String identifier,
+    required String secret,
+  }) async {
+    final trimmedId = identifier.trim().toLowerCase();
+    if (trimmedId.isEmpty || !trimmedId.contains('@')) {
+      throw const ValidationApiException(
+        message: 'Please enter a valid administrator email address.',
+        code: 'INVALID_EMAIL',
+      );
+    }
+    if (secret.trim().length < 6) {
+      throw const ValidationApiException(
+        message: 'Password must be at least 6 characters.',
+        code: 'INVALID_PASSWORD',
+      );
+    }
+
+    if (_adminHttpApi != null) {
+      final json = await _adminHttpApi.postJson(
+        path: '/auth/login',
+        body: {'email': trimmedId, 'password': secret},
+      );
+      return await _hydrateAndPersistAuthResponse(
+        json,
+        isGuestDefault: false,
+        realm: AuthRealm.admin,
+      );
+    }
+
+    if (!_allowLocalFallback) {
+      throw const AuthorizationApiException(
+        statusCode: 401,
+        code: 'ADMIN_BACKEND_REQUIRED',
+        message:
+            'Independent Admin Backend (port 4001) connection is required for Admin Login.',
+      );
+    }
+
+    // Offline unit-test fallback: never grant admin access to staff or guest identifiers.
+    if (trimmedId.contains('staff') || trimmedId.contains('guest')) {
+      throw const AuthorizationApiException(
+        statusCode: 403,
+        code: 'ADMIN_ACCESS_REQUIRED',
+        message:
+            'Admin Backend login requires an active OWNER, ADMIN, or MANAGER workspace membership.',
+      );
+    }
+
+    final now = DateTime.now().toUtc();
+    final session = AuthSession(
+      userId: _defaultUserId,
+      accessToken: 'si_admin_offline_${now.millisecondsSinceEpoch}',
+      refreshToken: 'si_admin_ref_${now.millisecondsSinceEpoch}',
+      activeWorkspaceId: null,
+      expiresAt: now.add(const Duration(hours: 12)),
+      isGuest: false,
+      realm: AuthRealm.admin,
+      audience: AuthRealm.admin.audience,
     );
     await _persistSession(session);
     return session;
@@ -374,8 +492,9 @@ class AuthServiceImpl implements IAuthService {
       );
     }
 
-    if (_httpApi != null) {
-      final json = await _httpApi.postJson(
+    final api = _apiForRealm(current.realm);
+    if (api != null) {
+      final json = await api.postJson(
         path: '/auth/change-password',
         body: {
           'currentPassword': currentPassword,
@@ -393,6 +512,8 @@ class AuthServiceImpl implements IAuthService {
             ? DateTime.parse(expiresAtStr)
             : DateTime.now().toUtc().add(const Duration(hours: 1)),
         isGuest: false,
+        realm: current.realm,
+        audience: current.audience,
       );
       await _persistSession(updated);
       return updated;
@@ -405,19 +526,49 @@ class AuthServiceImpl implements IAuthService {
     Map<String, Object?> json, {
     required bool isGuestDefault,
     String? defaultWorkspaceId,
+    AuthRealm realm = AuthRealm.user,
   }) async {
     final userMap = json['user'] is Map
         ? Map<String, dynamic>.from(json['user'] as Map)
         : const <String, dynamic>{};
-    _lastDisplayName = userMap['displayName'] as String?;
-    _lastEmail = userMap['email'] as String?;
-    _lastServerWorkspaces = json['workspaces'] is List
+    final isGuest = userMap['isGuest'] == true || isGuestDefault;
+    if (realm == AuthRealm.admin && isGuest) {
+      throw const AuthorizationApiException(
+        statusCode: 403,
+        code: 'ADMIN_GUEST_FORBIDDEN',
+        message: 'Guest accounts cannot sign in to the Admin Portal.',
+      );
+    }
+
+    final rawWorkspaces = json['workspaces'] is List
         ? (json['workspaces'] as List)
               .whereType<Map>()
               .map((m) => Map<String, dynamic>.from(m))
               .toList()
-        : const [];
-    final isGuest = userMap['isGuest'] == true || isGuestDefault;
+        : const <Map<String, dynamic>>[];
+
+    final filteredWorkspaces = realm == AuthRealm.admin
+        ? rawWorkspaces
+              .where(
+                (w) => _adminEligibleRoles.contains(
+                  (w['role'] as String? ?? '').toUpperCase(),
+                ),
+              )
+              .toList()
+        : rawWorkspaces;
+
+    if (realm == AuthRealm.admin && filteredWorkspaces.isEmpty) {
+      throw const AuthorizationApiException(
+        statusCode: 403,
+        code: 'ADMIN_ACCESS_REQUIRED',
+        message:
+            'Admin Login requires an active OWNER, ADMIN, or MANAGER role verified by the Admin Backend.',
+      );
+    }
+
+    _lastDisplayName = userMap['displayName'] as String?;
+    _lastEmail = userMap['email'] as String?;
+    _lastServerWorkspaces = filteredWorkspaces;
     final expiresAtStr = json['expiresAt'] as String?;
     final session = AuthSession(
       userId: (userMap['id'] as String?) ?? _defaultUserId,
@@ -428,6 +579,8 @@ class AuthServiceImpl implements IAuthService {
           ? DateTime.parse(expiresAtStr)
           : DateTime.now().toUtc().add(const Duration(hours: 1)),
       isGuest: isGuest,
+      realm: realm,
+      audience: realm.audience,
     );
     await _persistSession(session);
     return session;
@@ -461,7 +614,8 @@ class AuthServiceImpl implements IAuthService {
     required bool preserveOnNetworkFailure,
   }) async {
     final refreshTok = current.refreshToken?.trim();
-    if (_httpApi != null) {
+    final api = _apiForRealm(current.realm);
+    if (api != null) {
       if (refreshTok == null || refreshTok.isEmpty) {
         await _clearLocalSessionOnly();
         throw const AuthorizationApiException(
@@ -471,7 +625,7 @@ class AuthServiceImpl implements IAuthService {
         );
       }
       try {
-        final json = await _httpApi.postJson(
+        final json = await api.postJson(
           path: '/auth/refresh',
           body: {'refreshToken': refreshTok},
           requireAuth: false,
@@ -495,6 +649,8 @@ class AuthServiceImpl implements IAuthService {
               ? DateTime.parse(expiresAtStr)
               : _now().add(const Duration(hours: 1)),
           isGuest: current.isGuest,
+          realm: current.realm,
+          audience: current.audience,
         );
         _lastNetworkRefreshFailureAt = null;
         await _persistSession(refreshed);
@@ -534,6 +690,8 @@ class AuthServiceImpl implements IAuthService {
       activeWorkspaceId: current.activeWorkspaceId,
       expiresAt: now.add(const Duration(hours: 12)),
       isGuest: current.isGuest,
+      realm: current.realm,
+      audience: current.audience,
     );
     _lastNetworkRefreshFailureAt = null;
     await _persistSession(refreshed);
@@ -581,6 +739,8 @@ class AuthServiceImpl implements IAuthService {
       activeWorkspaceId: workspaceId,
       expiresAt: current.expiresAt,
       isGuest: current.isGuest,
+      realm: current.realm,
+      audience: current.audience,
     );
     await _persistSession(updated);
     return updated;
@@ -593,9 +753,10 @@ class AuthServiceImpl implements IAuthService {
     final accessTok = existing?.accessToken.trim();
     final hasRefresh = refreshTok != null && refreshTok.isNotEmpty;
     final hasAccess = accessTok != null && accessTok.isNotEmpty;
+    final api = existing != null ? _apiForRealm(existing.realm) : _httpApi;
     try {
-      if (_httpApi != null && (hasRefresh || hasAccess)) {
-        await _httpApi.postJson(
+      if (api != null && (hasRefresh || hasAccess)) {
+        await api.postJson(
           path: '/auth/logout',
           body: hasRefresh ? {'refreshToken': refreshTok} : const <String, Object?>{},
           requireAuth: hasAccess,
@@ -610,6 +771,9 @@ class AuthServiceImpl implements IAuthService {
 
   Future<void> _persistSession(AuthSession session) async {
     _cachedSession = session;
+    final isAdmin = session.realm == AuthRealm.admin;
+    final targetKey = isAdmin ? _adminSessionStorageKey : _sessionStorageKey;
+    final oppositeKey = isAdmin ? _sessionStorageKey : _adminSessionStorageKey;
     final payload = jsonEncode(<String, Object?>{
       'userId': session.userId,
       'accessToken': session.accessToken,
@@ -617,9 +781,16 @@ class AuthServiceImpl implements IAuthService {
       'activeWorkspaceId': session.activeWorkspaceId,
       'expiresAt': session.expiresAt.toIso8601String(),
       'isGuest': session.isGuest,
+      'realm': isAdmin ? 'admin' : 'user',
+      'audience': session.audience,
     });
     try {
-      await _secureStorage.write(_sessionStorageKey, payload);
+      await _secureStorage.delete(oppositeKey);
+      await _secureStorage.write(targetKey, payload);
+      await _secureStorage.write(
+        _activeRealmStorageKey,
+        isAdmin ? 'admin' : 'user',
+      );
     } catch (_) {
       debugPrint('AuthServiceImpl: secure storage write failed.');
     }
