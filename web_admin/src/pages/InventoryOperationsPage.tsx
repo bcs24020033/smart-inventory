@@ -37,6 +37,7 @@ export function InventoryOperationsPage({
   isArchived = false,
   onReload,
   onNotify,
+  onExportCsv,
 }: {
   balances: InventoryBalance[];
   batches: PhysicalBatch[];
@@ -49,8 +50,12 @@ export function InventoryOperationsPage({
   isArchived?: boolean;
   onReload: () => Promise<void>;
   onNotify: (msg: string, isError?: boolean) => void;
+  onExportCsv?: (type: 'balances' | 'transactions' | 'audit') => void | Promise<void>;
 }) {
   const [subTab, setSubTab] = useState<'balances' | 'ledger' | 'transfers' | 'reservations' | 'batches'>('balances');
+  const [balanceSearch, setBalanceSearch] = useState('');
+  const [ledgerSearch, setLedgerSearch] = useState('');
+  const [ledgerTypeFilter, setLedgerTypeFilter] = useState<string>('ALL');
   const [showMoveModal, setShowMoveModal] = useState(false);
   const [showTransferModal, setShowTransferModal] = useState(false);
   const [showReserveModal, setShowReserveModal] = useState(false);
@@ -267,6 +272,49 @@ export function InventoryOperationsPage({
     }
   }
 
+  const filteredBalances = balances.filter((b) => {
+    const q = balanceSearch.trim().toLowerCase();
+    if (!q) return true;
+    return (
+      b.product_name.toLowerCase().includes(q) ||
+      b.sku.toLowerCase().includes(q) ||
+      b.location_code.toLowerCase().includes(q) ||
+      (b.batch_number || '').toLowerCase().includes(q)
+    );
+  });
+
+  const filteredTransactions = transactions.filter((tx) => {
+    if (ledgerTypeFilter !== 'ALL' && tx.transaction_type !== ledgerTypeFilter) return false;
+    const q = ledgerSearch.trim().toLowerCase();
+    if (!q) return true;
+    return (
+      tx.product_name.toLowerCase().includes(q) ||
+      tx.location_code.toLowerCase().includes(q) ||
+      tx.transaction_type.toLowerCase().includes(q) ||
+      (tx.batch_number || '').toLowerCase().includes(q) ||
+      (tx.created_by_name || '').toLowerCase().includes(q)
+    );
+  });
+
+  function openMoveModal() {
+    if (!mvProdId && products[0]) setMvProdId(products[0].id);
+    if (!mvLocId && locations[0]) setMvLocId(locations[0].id);
+    setShowMoveModal(true);
+  }
+
+  function openTransferModal() {
+    if (!trProdId && products[0]) setTrProdId(products[0].id);
+    if (!trSrcId && locations[0]) setTrSrcId(locations[0].id);
+    if (!trDstId && (locations[1] || locations[0])) setTrDstId((locations[1] || locations[0]).id);
+    setShowTransferModal(true);
+  }
+
+  function openReserveModal() {
+    if (!resProdId && products[0]) setResProdId(products[0].id);
+    if (!resLocId && locations[0]) setResLocId(locations[0].id);
+    setShowReserveModal(true);
+  }
+
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10 }}>
@@ -278,18 +326,42 @@ export function InventoryOperationsPage({
           ))}
         </div>
         {canOperate && (
-          <div style={{ display: 'flex', gap: 8 }}>
-            <button type="button" className="glass-btn" onClick={() => setShowReserveModal(true)}>+ Reserve (D06)</button>
-            <button type="button" className="glass-btn" onClick={() => setShowTransferModal(true)}>+ Transfer</button>
-            <button type="button" className="glass-btn primary" onClick={() => setShowMoveModal(true)}>+ Stock Movement</button>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            <button type="button" className="glass-btn" onClick={openReserveModal}>+ Reserve (D06)</button>
+            <button type="button" className="glass-btn" onClick={openTransferModal}>+ Transfer</button>
+            <button type="button" className="glass-btn primary" onClick={openMoveModal}>+ Stock Movement</button>
           </div>
         )}
       </div>
 
       {subTab === 'balances' && (
-        <GlassCard title="Unified Inventory Balances (Group A)" subtitle="On-Hand, Reserved (D06), and Available stock across all locations">
+        <GlassCard
+          title="Unified Inventory Balances (Group A)"
+          subtitle="On-Hand, Reserved (D06), and Available stock across all locations"
+          actions={
+            onExportCsv ? (
+              <button type="button" className="glass-btn" onClick={() => void onExportCsv('balances')}>
+                Export CSV
+              </button>
+            ) : undefined
+          }
+        >
+          {balances.length > 0 && (
+            <div style={{ marginBottom: 12 }}>
+              <input
+                type="search"
+                className="glass-input"
+                aria-label="Filter balances"
+                placeholder="Filter by SKU, product, location, or batch..."
+                value={balanceSearch}
+                onChange={(e) => setBalanceSearch(e.target.value)}
+              />
+            </div>
+          )}
           {balances.length === 0 ? (
             <p className="empty-state">No inventory balances recorded in this workspace yet. Post a Stock In movement to initialize stock.</p>
+          ) : filteredBalances.length === 0 ? (
+            <p className="empty-state">No balance rows match &ldquo;{balanceSearch}&rdquo;.</p>
           ) : (
             <div className="glass-table-wrap">
               <table className="glass-table">
@@ -297,7 +369,7 @@ export function InventoryOperationsPage({
                   <tr><th>Product</th><th>Location</th><th>Batch</th><th>On Hand</th><th>Reserved</th><th>Available</th><th>Status</th></tr>
                 </thead>
                 <tbody>
-                  {balances.map((b) => (
+                  {filteredBalances.map((b) => (
                     <tr key={b.id}>
                       <td><strong>{b.product_name}</strong><div style={{ fontSize: '0.76rem', color: 'var(--text-muted)' }}>{b.sku}</div></td>
                       <td><code>{b.location_code}</code> — {b.location_name}</td>
@@ -316,9 +388,50 @@ export function InventoryOperationsPage({
       )}
 
       {subTab === 'ledger' && (
-        <GlassCard title="Immutable Stock Ledger & Approvals" subtitle="Supports RBAC-02 disposal approval and D07 partial/full compensating reversals">
+        <GlassCard
+          title="Immutable Stock Ledger & Approvals"
+          subtitle="Supports RBAC-02 disposal approval and D07 partial/full compensating reversals"
+          actions={
+            onExportCsv ? (
+              <button type="button" className="glass-btn" onClick={() => void onExportCsv('transactions')}>
+                Export CSV
+              </button>
+            ) : undefined
+          }
+        >
+          {transactions.length > 0 && (
+            <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginBottom: 12 }}>
+              <input
+                type="search"
+                className="glass-input"
+                style={{ flex: '1 1 220px' }}
+                aria-label="Filter ledger"
+                placeholder="Search ledger by product, location, batch, or user..."
+                value={ledgerSearch}
+                onChange={(e) => setLedgerSearch(e.target.value)}
+              />
+              <select
+                className="glass-select"
+                style={{ width: 'auto', minWidth: 170 }}
+                aria-label="Filter transaction type"
+                value={ledgerTypeFilter}
+                onChange={(e) => setLedgerTypeFilter(e.target.value)}
+              >
+                <option value="ALL">All Types</option>
+                <option value="STOCK_IN">STOCK_IN</option>
+                <option value="STOCK_OUT">STOCK_OUT</option>
+                <option value="ADJUSTMENT">ADJUSTMENT</option>
+                <option value="DISPOSAL">DISPOSAL</option>
+                <option value="REVERSAL">REVERSAL</option>
+                <option value="TRANSFER_OUT">TRANSFER_OUT</option>
+                <option value="TRANSFER_IN">TRANSFER_IN</option>
+              </select>
+            </div>
+          )}
           {transactions.length === 0 ? (
             <p className="empty-state">No stock transactions have been posted in this workspace yet.</p>
+          ) : filteredTransactions.length === 0 ? (
+            <p className="empty-state">No transactions match the active filter.</p>
           ) : (
             <div className="glass-table-wrap">
               <table className="glass-table">
@@ -326,7 +439,7 @@ export function InventoryOperationsPage({
                   <tr><th>Type</th><th>Status</th><th>Product</th><th>Location</th><th>Delta</th><th>By</th><th>Actions</th></tr>
                 </thead>
                 <tbody>
-                  {transactions.map((tx) => {
+                  {filteredTransactions.map((tx) => {
                     const reversible =
                       canApprove &&
                       tx.status === 'POSTED' &&

@@ -42,14 +42,11 @@ class AuthWorkspaceViewModel extends ChangeNotifier {
   String? _errorMessage;
 
   AuthWorkspaceViewModel({
-    required IAuthService authService,
-    required IInventoryRepository repository,
-    OfflineSyncEngine? syncEngine,
+    required this._authService,
+    required this._repository,
+    this._syncEngine,
     bool? allowQaRoleSimulation,
-  }) : _authService = authService,
-       _repository = repository,
-       _syncEngine = syncEngine,
-       _allowQaRoleSimulation =
+  }) : _allowQaRoleSimulation =
            allowQaRoleSimulation ?? (kDebugMode && kEnableQaTools);
 
   bool get isBootstrapping => _isBootstrapping;

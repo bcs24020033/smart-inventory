@@ -1,7 +1,11 @@
 /// Offline-First Sync Queue & Transport Monitor ViewModel (D22-D30).
 /// Remediates AUD-HIGH-09 (wires API Base URL directly to [HttpRestApiService])
 /// and AUD-CRIT-02 (async repository cache + server pull sync).
+/// Continuation F-01 / F-03: persists custom API base URL across app restarts,
+/// exposes [lastSyncedAt] telemetry, and adds batch retry for blocked queue items.
 library;
+
+import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 
@@ -11,19 +15,24 @@ import '../data/repositories/inventory_repository_contract.dart';
 import '../services/device_features_service.dart';
 import '../services/http_rest_api_service.dart';
 import '../services/offline_sync_engine.dart';
+import '../services/secure_storage_service.dart';
 import '../services/service_contracts.dart';
 import 'error_formatter.dart';
 
 class SyncViewModel extends ChangeNotifier {
+  static const String apiBaseUrlStorageKey = 'smart_inventory_api_base_url_v1';
+
   final IInventoryRepository _repository;
   final OfflineSyncEngine _syncEngine;
   final ConnectivityServiceImpl _connectivity;
   final HttpRestApiService? _httpApi;
   final SimulatedOfflineRestApiService? _simulatedApi;
   final DeviceFeaturesService? _deviceFeatures;
+  final ISecureStorageService? _secureStorage;
 
   String? _workspaceId;
   SyncBatchSummary? _lastSummary;
+  DateTime? _lastSyncedAt;
   int _lastRecoveredCount = 0;
   String? _statusMessage;
   String _configuredApiBaseUrl;
@@ -31,20 +40,44 @@ class SyncViewModel extends ChangeNotifier {
   List<SyncQueueItemSnapshot> _allQueueItems = const [];
 
   SyncViewModel({
-    required IInventoryRepository repository,
-    required OfflineSyncEngine syncEngine,
-    required ConnectivityServiceImpl connectivity,
+    required this._repository,
+    required this._syncEngine,
+    required this._connectivity,
     HttpRestApiService? httpApi,
-    SimulatedOfflineRestApiService? simulatedApi,
-    DeviceFeaturesService? deviceFeatures,
-  }) : _repository = repository,
-       _syncEngine = syncEngine,
-       _connectivity = connectivity,
-       _httpApi = httpApi,
-       _simulatedApi = simulatedApi,
-       _deviceFeatures = deviceFeatures,
+    this._simulatedApi,
+    this._deviceFeatures,
+    this._secureStorage,
+  }) : _httpApi = httpApi,
        _configuredApiBaseUrl =
-           httpApi?.baseUri.toString() ?? kDefaultApiBaseUrl;
+           httpApi?.baseUri.toString() ?? kDefaultApiBaseUrl {
+    if (_secureStorage != null) {
+      unawaited(loadPersistedApiBaseUrl());
+    }
+  }
+
+  /// Restores a previously saved custom REST API base URL from secure storage.
+  Future<void> loadPersistedApiBaseUrl() async {
+    final storage = _secureStorage;
+    if (storage == null) return;
+    try {
+      final stored = await storage.read(apiBaseUrlStorageKey);
+      if (stored == null || stored.trim().isEmpty) return;
+      final parsed = Uri.tryParse(stored.trim());
+      if (parsed == null ||
+          !parsed.hasScheme ||
+          (parsed.scheme != 'http' && parsed.scheme != 'https') ||
+          parsed.host.isEmpty) {
+        return;
+      }
+      _configuredApiBaseUrl = stored.trim();
+      if (_httpApi != null) {
+        _httpApi.baseUri = parsed;
+      }
+      notifyListeners();
+    } catch (_) {
+      // Ignore storage read errors in headless/test environments.
+    }
+  }
 
   Future<void> bindWorkspace(String? workspaceId) async {
     if (_workspaceId == workspaceId) return;
@@ -64,6 +97,7 @@ class SyncViewModel extends ChangeNotifier {
   bool get isSyncing => _syncEngine.isSyncing;
   bool get hasSimulatedTransport => _simulatedApi != null;
   SyncBatchSummary? get lastSummary => _lastSummary;
+  DateTime? get lastSyncedAt => _lastSyncedAt;
   int get lastRecoveredCount => _lastRecoveredCount;
   String? get statusMessage => _statusMessage;
   String get configuredApiBaseUrl => _configuredApiBaseUrl;
@@ -133,16 +167,39 @@ class SyncViewModel extends ChangeNotifier {
     if (trimmed.isEmpty ||
         parsed == null ||
         !parsed.hasScheme ||
-        (parsed.scheme != 'http' && parsed.scheme != 'https')) {
+        (parsed.scheme != 'http' && parsed.scheme != 'https') ||
+        parsed.host.isEmpty) {
       return 'Enter a valid http:// or https:// API base URL.';
     }
     _configuredApiBaseUrl = trimmed;
     if (_httpApi != null) {
       _httpApi.baseUri = parsed;
     }
+    if (_secureStorage != null) {
+      unawaited(
+        _secureStorage
+            .write(apiBaseUrlStorageKey, trimmed)
+            .catchError((_) {}),
+      );
+    }
     _statusMessage = 'Active API endpoint updated to $trimmed.';
     notifyListeners();
     return null;
+  }
+
+  Future<void> resetApiBaseUrlToDefault() async {
+    final parsed = Uri.parse(kDefaultApiBaseUrl);
+    _configuredApiBaseUrl = kDefaultApiBaseUrl;
+    if (_httpApi != null) {
+      _httpApi.baseUri = parsed;
+    }
+    if (_secureStorage != null) {
+      try {
+        await _secureStorage.delete(apiBaseUrlStorageKey);
+      } catch (_) {}
+    }
+    _statusMessage = 'Active API endpoint reset to $kDefaultApiBaseUrl.';
+    notifyListeners();
   }
 
   void resumePausedWorkspace(String workspaceId) {
@@ -167,8 +224,10 @@ class SyncViewModel extends ChangeNotifier {
     if (!isOnline) {
       _statusMessage = 'Device is offline. Queued items remain local (D22).';
     } else if (summary.attemptedCount == 0) {
+      _lastSyncedAt = DateTime.now();
       _statusMessage = 'No dispatchable PENDING operations in queue.';
     } else {
+      _lastSyncedAt = DateTime.now();
       _statusMessage =
           'Sync cycle complete: ${summary.acknowledgedCount} ACK, '
           '${summary.retriedCount} retry, ${summary.conflictCount} conflict, '
@@ -183,6 +242,9 @@ class SyncViewModel extends ChangeNotifier {
     if (wsId == null) return 'No active workspace selected.';
     try {
       final pulled = await _syncEngine.pullWorkspaceFromServer(wsId);
+      if (pulled) {
+        _lastSyncedAt = DateTime.now();
+      }
       _statusMessage = pulled
           ? 'Pulled latest authoritative snapshot from server for $wsId.'
           : 'Server pull skipped (offline or simulated transport).';
@@ -200,6 +262,25 @@ class SyncViewModel extends ChangeNotifier {
     await _syncEngine.retryOperation(operationId);
     _statusMessage = 'Re-queued $operationId for next sync dispatch.';
     await refresh();
+  }
+
+  /// Re-queues every FAILED or QUARANTINED operation in the current workspace scope.
+  Future<int> retryAllBlockedOperations() async {
+    final blocked = _queueItems
+        .where(
+          (i) =>
+              i.status == SyncOperationStatus.failed ||
+              i.status == SyncOperationStatus.quarantined,
+        )
+        .toList();
+    for (final op in blocked) {
+      await _syncEngine.retryOperation(op.operationId);
+    }
+    _statusMessage = blocked.isEmpty
+        ? 'No blocked operations to retry.'
+        : 'Re-queued ${blocked.length} blocked operation(s) for dispatch.';
+    await refresh();
+    return blocked.length;
   }
 
   Future<void> cancelOperation(String operationId) async {

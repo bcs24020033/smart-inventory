@@ -25,10 +25,10 @@ class LocalFileInventoryRepository extends InMemoryInventoryRepository {
   bool _isRestoring = false;
 
   LocalFileInventoryRepository({
-    required File stateFile,
+    required this._stateFile,
     super.seedClock,
     super.includeSeedDemoQueue = false,
-  }) : _stateFile = stateFile;
+  });
 
   /// Loads full persisted offline state (schemaVersion 2) or legacy v1 snapshot.
   Future<void> initializeFromDisk() async {

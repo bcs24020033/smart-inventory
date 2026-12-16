@@ -74,16 +74,13 @@ class OfflineSyncEngine implements ISyncService {
   bool _isSyncing = false;
 
   OfflineSyncEngine({
-    required IInventoryRepository repository,
-    required IRestApiService apiService,
-    required IConnectivityService connectivityService,
-    IAuthService? authService,
+    required this._repository,
+    required this._apiService,
+    required this._connectivityService,
+    this._authService,
     this.staleProcessingTimeout = const Duration(minutes: 2),
     bool autoSyncOnReconnect = true,
-  }) : _repository = repository,
-       _apiService = apiService,
-       _connectivityService = connectivityService,
-       _authService = authService {
+  }) {
     if (autoSyncOnReconnect) {
       _connectivitySub = _connectivityService.connectivityChanges.listen((online) {
         if (online && !_isSyncing) {

@@ -42,6 +42,7 @@ export function AdminGovernancePage({
   isArchived: isArchivedProp,
   onReload,
   onNotify,
+  onExportAuditCsv,
 }: {
   workspace: WorkspaceSummary;
   members: WorkspaceMember[];
@@ -51,10 +52,12 @@ export function AdminGovernancePage({
   isArchived?: boolean;
   onReload: () => Promise<void>;
   onNotify: (msg: string, isError?: boolean) => void;
+  onExportAuditCsv?: () => void;
 }) {
   const isArchived = isArchivedProp ?? workspace.status === 'ARCHIVED';
   const isOwner = workspace.role === 'OWNER';
   const isAdminOrOwner = ['OWNER', 'ADMIN'].includes(workspace.role);
+  const [auditSearch, setAuditSearch] = useState('');
 
   const [showInvite, setShowInvite] = useState(false);
   const [inviteEmail, setInviteEmail] = useState('');
@@ -284,26 +287,63 @@ export function AdminGovernancePage({
           </div>
         </GlassCard>
 
-        <GlassCard title="Append-Only Audit Trail" subtitle={isAdminOrOwner ? 'Protected by SQLite immutability triggers' : 'Requires OWNER/ADMIN or audit:read'}>
-          {auditLogs.length === 0 ? (
-            <p style={{ color: 'var(--text-muted)', fontSize: '0.88rem' }}>No audit entries accessible for your role.</p>
-          ) : (
-            <div className="glass-table-wrap">
-              <table className="glass-table">
-                <thead><tr><th>Time</th><th>Actor</th><th>Action</th><th>Summary</th></tr></thead>
-                <tbody>
-                  {auditLogs.slice(0, 25).map((log) => (
-                    <tr key={log.id}>
-                      <td style={{ whiteSpace: 'nowrap', fontSize: '0.78rem' }}>{new Date(log.created_at).toLocaleString()}</td>
-                      <td>{log.actor_name || log.actor_email || 'System'} ({log.actor_role})</td>
-                      <td><code>{log.action}</code></td>
-                      <td>{log.summary}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+        <GlassCard
+          title="Append-Only Audit Trail"
+          subtitle={isAdminOrOwner ? 'Protected by SQLite immutability triggers' : 'Requires OWNER/ADMIN or audit:read'}
+          actions={
+            onExportAuditCsv && auditLogs.length > 0 ? (
+              <button type="button" className="glass-btn" onClick={onExportAuditCsv}>
+                Export Audit CSV
+              </button>
+            ) : undefined
+          }
+        >
+          {auditLogs.length > 0 && (
+            <div style={{ marginBottom: 10 }}>
+              <input
+                type="search"
+                className="glass-input"
+                aria-label="Filter audit logs"
+                placeholder="Filter audit trail by action, actor, or summary..."
+                value={auditSearch}
+                onChange={(e) => setAuditSearch(e.target.value)}
+              />
             </div>
           )}
+          {auditLogs.length === 0 ? (
+            <p style={{ color: 'var(--text-muted)', fontSize: '0.88rem' }}>No audit entries accessible for your role.</p>
+          ) : (() => {
+            const q = auditSearch.trim().toLowerCase();
+            const filtered = q
+              ? auditLogs.filter(
+                  (l) =>
+                    l.action.toLowerCase().includes(q) ||
+                    l.summary.toLowerCase().includes(q) ||
+                    (l.actor_email || '').toLowerCase().includes(q) ||
+                    (l.actor_name || '').toLowerCase().includes(q),
+                )
+              : auditLogs;
+            if (filtered.length === 0) {
+              return <p className="empty-state">No audit entries match &ldquo;{auditSearch}&rdquo;.</p>;
+            }
+            return (
+              <div className="glass-table-wrap">
+                <table className="glass-table">
+                  <thead><tr><th>Time</th><th>Actor</th><th>Action</th><th>Summary</th></tr></thead>
+                  <tbody>
+                    {filtered.slice(0, 25).map((log) => (
+                      <tr key={log.id}>
+                        <td style={{ whiteSpace: 'nowrap', fontSize: '0.78rem' }}>{new Date(log.created_at).toLocaleString()}</td>
+                        <td>{log.actor_name || log.actor_email || 'System'} ({log.actor_role})</td>
+                        <td><code>{log.action}</code></td>
+                        <td>{log.summary}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            );
+          })()}
         </GlassCard>
       </div>
 

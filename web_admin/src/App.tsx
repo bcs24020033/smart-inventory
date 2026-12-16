@@ -31,16 +31,48 @@ import { AdminGovernancePage } from './pages/AdminGovernancePage';
 type NavSection = 'dashboard' | 'catalog' | 'operations' | 'governance';
 
 const THEME_KEY = 'smart_inventory_theme';
+const SESSION_STORAGE_KEY = 'smart_inventory_session_v1';
+
+function readStoredSession(): { session: AuthSession; workspaceId: string | null } | null {
+  try {
+    const raw = sessionStorage.getItem(SESSION_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (parsed?.session?.accessToken && parsed?.session?.user?.id) {
+      return {
+        session: parsed.session as AuthSession,
+        workspaceId: typeof parsed.workspaceId === 'string' ? parsed.workspaceId : null,
+      };
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return null;
+}
+
+function triggerCsvBrowserDownload(csv: string, filename: string) {
+  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  URL.revokeObjectURL(url);
+}
 
 export function App() {
   const [theme, setTheme] = useState<'light' | 'dark'>(() => {
     const saved = localStorage.getItem(THEME_KEY);
     return saved === 'dark' ? 'dark' : 'light';
   });
-  const [session, setSession] = useState<AuthSession | null>(null);
-  const [activeWorkspaceId, setActiveWorkspaceId] = useState<string | null>(null);
+  const [initialStored] = useState(() => readStoredSession());
+  const [session, setSession] = useState<AuthSession | null>(() => initialStored?.session ?? null);
+  const [activeWorkspaceId, setActiveWorkspaceId] = useState<string | null>(() => initialStored?.workspaceId ?? null);
   const [nav, setNav] = useState<NavSection>('dashboard');
   const [loading, setLoading] = useState(false);
+  const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
   const [banner, setBanner] = useState<{ text: string; isError: boolean } | null>(null);
 
   // Live workspace state
@@ -67,12 +99,40 @@ export function App() {
     localStorage.setItem(THEME_KEY, theme);
   }, [theme]);
 
+  useEffect(() => {
+    try {
+      if (session) {
+        sessionStorage.setItem(
+          SESSION_STORAGE_KEY,
+          JSON.stringify({ session, workspaceId: activeWorkspaceId }),
+        );
+      } else {
+        sessionStorage.removeItem(SESSION_STORAGE_KEY);
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }, [session, activeWorkspaceId]);
+
   const toggleTheme = () => setTheme((prev) => (prev === 'light' ? 'dark' : 'light'));
 
   const notify = useCallback((text: string, isError = false) => {
     setBanner({ text, isError });
     window.setTimeout(() => setBanner((cur) => (cur?.text === text ? null : cur)), 5500);
   }, []);
+
+  const handleExportCsv = useCallback(
+    async (type: 'balances' | 'transactions' | 'audit') => {
+      try {
+        const { csv, filename } = await apiClient.downloadCsv(type);
+        triggerCsvBrowserDownload(csv, filename);
+        notify(`Exported ${filename}.`);
+      } catch (err) {
+        notify((err as Error).message, true);
+      }
+    },
+    [notify],
+  );
 
   const activeWorkspace: WorkspaceSummary | undefined = session?.workspaces.find(
     (w) => w.id === activeWorkspaceId,
@@ -95,7 +155,6 @@ export function App() {
         resRes,
         trRes,
         memRes,
-        crRes,
         notifRes,
       ] = await Promise.all([
         apiClient.request<{ workspaces: WorkspaceSummary[] }>('GET', '/workspaces'),
@@ -110,7 +169,6 @@ export function App() {
         apiClient.request<{ reservations: InventoryReservation[] }>('GET', '/inventory/reservations'),
         apiClient.request<{ transfers: StockTransfer[] }>('GET', '/transfers'),
         apiClient.request<{ members: WorkspaceMember[] }>('GET', `/workspaces/${activeWorkspaceId}/members`),
-        apiClient.request<{ customRoles: CustomRole[] }>('GET', `/workspaces/${activeWorkspaceId}/custom-roles`),
         apiClient.request<{ notifications: NotificationItem[] }>('GET', '/notifications'),
       ]);
 
@@ -129,8 +187,14 @@ export function App() {
       setReservations(resRes.reservations);
       setTransfers(trRes.transfers);
       setMembers(memRes.members);
-      setCustomRoles(crRes.customRoles);
       setNotifications(notifRes.notifications);
+
+      try {
+        const crRes = await apiClient.request<{ customRoles: CustomRole[] }>('GET', `/workspaces/${activeWorkspaceId}/custom-roles`);
+        setCustomRoles(crRes.customRoles);
+      } catch {
+        setCustomRoles([]);
+      }
 
       // Audit logs may return 403 for STAFF/MANAGER without audit:read
       try {
@@ -139,6 +203,7 @@ export function App() {
       } catch {
         setAuditLogs([]);
       }
+      setLastSyncedAt(new Date().toLocaleTimeString());
     } catch (err) {
       notify((err as Error).message, true);
     } finally {
@@ -164,6 +229,18 @@ export function App() {
     }
   }, [session?.accessToken, activeWorkspaceId]);
 
+  useEffect(() => {
+    if (!session) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.altKey && e.key.toLowerCase() === 'r') {
+        e.preventDefault();
+        void reloadWorkspaceData();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [session, reloadWorkspaceData]);
+
   function handleLoggedIn(newSession: AuthSession) {
     const firstWs = newSession.workspaces.find((w) => w.status === 'ACTIVE') || newSession.workspaces[0];
     apiClient.configure({
@@ -180,6 +257,7 @@ export function App() {
     await apiClient.logout();
     setSession(null);
     setActiveWorkspaceId(null);
+    setLastSyncedAt(null);
   }
 
   if (!session) {
@@ -250,11 +328,18 @@ export function App() {
             <h1 style={{ margin: 0, fontSize: '1.22rem' }}>{activeWorkspace?.name || 'Workspace'}</h1>
             <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>
               API: <code>{API_BASE_URL}</code> • Role: <strong>{role}</strong>
+              {lastSyncedAt ? ` • Synced ${lastSyncedAt}` : ''}
             </div>
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
             <StatusChip label={activeWorkspace?.status || 'UNKNOWN'} tone={activeWorkspace?.status === 'ACTIVE' ? 'success' : 'warning'} />
-            <button type="button" className="glass-btn" onClick={() => void reloadWorkspaceData()} disabled={loading}>
+            <button
+              type="button"
+              className="glass-btn"
+              title="Refresh live workspace data (Alt+R)"
+              onClick={() => void reloadWorkspaceData()}
+              disabled={loading}
+            >
               {loading ? 'Syncing…' : 'Refresh Live Data'}
             </button>
           </div>
@@ -274,7 +359,12 @@ export function App() {
         )}
 
         {nav === 'dashboard' && (
-          <DashboardPage report={report} onRefresh={() => void reloadWorkspaceData()} loading={loading} />
+          <DashboardPage
+            report={report}
+            onRefresh={() => void reloadWorkspaceData()}
+            onExportCsv={handleExportCsv}
+            loading={loading}
+          />
         )}
         {nav === 'catalog' && (
           <CatalogPage
@@ -303,6 +393,7 @@ export function App() {
             isArchived={activeWorkspace?.status === 'ARCHIVED'}
             onReload={reloadWorkspaceData}
             onNotify={notify}
+            onExportCsv={handleExportCsv}
           />
         )}
         {nav === 'governance' && activeWorkspace && (
@@ -315,6 +406,7 @@ export function App() {
             isArchived={activeWorkspace.status === 'ARCHIVED'}
             onReload={reloadWorkspaceData}
             onNotify={notify}
+            onExportAuditCsv={() => void handleExportCsv('audit')}
           />
         )}
       </main>

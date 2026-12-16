@@ -168,6 +168,8 @@ class GlassTextField extends StatelessWidget {
   final Widget? suffixIcon;
   final bool obscureText;
   final TextInputType? keyboardType;
+  final TextInputAction? textInputAction;
+  final ValueChanged<String>? onSubmitted;
   final int maxLines;
   final String? errorText;
   final ValueChanged<String>? onChanged;
@@ -182,6 +184,8 @@ class GlassTextField extends StatelessWidget {
     this.suffixIcon,
     this.obscureText = false,
     this.keyboardType,
+    this.textInputAction,
+    this.onSubmitted,
     this.maxLines = 1,
     this.errorText,
     this.onChanged,
@@ -195,6 +199,8 @@ class GlassTextField extends StatelessWidget {
       controller: controller,
       obscureText: obscureText,
       keyboardType: keyboardType,
+      textInputAction: textInputAction,
+      onSubmitted: onSubmitted,
       maxLines: maxLines,
       enabled: enabled,
       onChanged: onChanged,

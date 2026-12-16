@@ -131,6 +131,7 @@ List<SingleChildWidget> buildSmartInventoryProviders({
         httpApi: httpApi,
         simulatedApi: simulatedApi,
         deviceFeatures: deviceFeatures,
+        secureStorage: storage,
       ),
     ),
   ];

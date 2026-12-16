@@ -1,5 +1,6 @@
 import { DomainError } from '../domain/quantityMath.js';
 import {
+  hashPassword,
   verifyPassword,
   signJwt,
   generateOpaqueToken,
@@ -7,7 +8,7 @@ import {
   generateId,
 } from '../security/crypto.js';
 import { authenticateRequest, checkLoginRateLimit } from '../security/rbac.js';
-import { cloneRow, cloneRows } from '../db/connection.js';
+import { cloneRow, cloneRows, withTransaction } from '../db/connection.js';
 
 function issueSessionTokens(db, env, user) {
   const accessToken = signJwt(
@@ -137,6 +138,53 @@ export function registerAuthRoutes(app, { db, env }) {
         displayName: user.display_name,
       },
       workspaces,
+    });
+  });
+
+  app.post('/api/v1/auth/change-password', async (request, reply) => {
+    const authUser = authenticateRequest(request, db, env);
+    const currentPassword = String(request.body?.currentPassword || '');
+    const newPassword = String(request.body?.newPassword || '');
+
+    if (!currentPassword || !newPassword) {
+      throw new DomainError(400, 'INVALID_INPUT', 'currentPassword and newPassword are required.');
+    }
+    if (newPassword.length < 8) {
+      throw new DomainError(400, 'WEAK_PASSWORD', 'New password must be at least 8 characters long.');
+    }
+    if (currentPassword === newPassword) {
+      throw new DomainError(400, 'PASSWORD_UNCHANGED', 'New password must differ from current password.');
+    }
+
+    const userRow = cloneRow(db.prepare('SELECT * FROM users WHERE id = ?').get(authUser.id));
+    if (!userRow || !verifyPassword(currentPassword, userRow.password_hash)) {
+      throw new DomainError(401, 'INVALID_CREDENTIALS', 'Current password is incorrect.');
+    }
+
+    const now = new Date().toISOString();
+    const newHash = hashPassword(newPassword);
+    withTransaction(db, () => {
+      db.prepare('UPDATE users SET password_hash = ?, updated_at = ? WHERE id = ?').run(
+        newHash,
+        now,
+        userRow.id,
+      );
+      // Revoke all existing refresh tokens so prior sessions cannot silently refresh
+      db.prepare('UPDATE refresh_tokens SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL').run(
+        now,
+        userRow.id,
+      );
+    });
+
+    const tokens = issueSessionTokens(db, env, userRow);
+    return reply.code(200).send({
+      ok: true,
+      user: {
+        id: userRow.id,
+        email: userRow.email,
+        displayName: userRow.display_name,
+      },
+      ...tokens,
     });
   });
 }

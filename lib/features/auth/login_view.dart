@@ -15,6 +15,7 @@ import '../../views/components/glass_button.dart';
 import '../../views/components/glass_card.dart';
 import '../../views/components/glass_ui_kit.dart';
 import '../../views/components/status_chip.dart';
+import '../sync/sync_monitor_view.dart';
 
 class LoginView extends StatefulWidget {
   const LoginView({super.key});
@@ -142,6 +143,7 @@ class _LoginViewState extends State<LoginView> {
                         hint: 'owner@smartinventory.app',
                         prefixIcon: Icons.email_outlined,
                         keyboardType: TextInputType.emailAddress,
+                        textInputAction: TextInputAction.next,
                       ),
                       const SizedBox(height: AppSpacing.md),
                       GlassTextField(
@@ -150,6 +152,8 @@ class _LoginViewState extends State<LoginView> {
                         hint: 'Enter your password',
                         prefixIcon: Icons.lock_outline,
                         obscureText: _obscurePassword,
+                        textInputAction: TextInputAction.done,
+                        onSubmitted: (_) => _submit(authVm),
                         suffixIcon: IconButton(
                           tooltip: _obscurePassword
                               ? 'Show password'
@@ -178,6 +182,15 @@ class _LoginViewState extends State<LoginView> {
                         'Select your active Workspace after sign-in (D01).',
                         textAlign: TextAlign.center,
                         style: Theme.of(context).textTheme.labelSmall,
+                      ),
+                      const SizedBox(height: AppSpacing.xs),
+                      Center(
+                        child: TextButton.icon(
+                          onPressed: () =>
+                              showApiUrlConfigSheet(context, syncVm),
+                          icon: const Icon(Icons.dns_outlined, size: 16),
+                          label: const Text('Configure Server URL'),
+                        ),
                       ),
                     ],
                   ),

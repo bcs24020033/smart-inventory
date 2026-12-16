@@ -5,10 +5,12 @@ import { BarChartSvg, GlassCard, StatusChip, formatScaled } from '../components/
 export function DashboardPage({
   report,
   onRefresh,
+  onExportCsv,
   loading,
 }: {
   report: DashboardReport | null;
   onRefresh: () => void;
+  onExportCsv?: (type: 'balances' | 'transactions' | 'audit') => void | Promise<void>;
   loading: boolean;
 }) {
   if (!report) {
@@ -35,6 +37,16 @@ export function DashboardPage({
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+      {onExportCsv && (
+        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, flexWrap: 'wrap' }}>
+          <button type="button" className="glass-btn" onClick={() => void onExportCsv('balances')}>
+            Export Balances CSV
+          </button>
+          <button type="button" className="glass-btn" onClick={() => void onExportCsv('transactions')}>
+            Export Ledger CSV
+          </button>
+        </div>
+      )}
       <div className="kpi-grid">
         {kpiTiles.map((tile) => (
           <div key={tile.label} className="glass-card" style={{ padding: 16 }}>

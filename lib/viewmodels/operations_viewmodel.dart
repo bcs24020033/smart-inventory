@@ -20,8 +20,7 @@ class OperationsViewModel extends ChangeNotifier {
   List<StockTransferRecord> _transfers = const [];
   Map<String, int> _reversedTotals = const {};
 
-  OperationsViewModel({required IInventoryRepository repository})
-    : _repository = repository;
+  OperationsViewModel({required this._repository});
 
   String? get workspaceId => _workspaceId;
 

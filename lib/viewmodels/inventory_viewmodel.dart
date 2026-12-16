@@ -33,8 +33,7 @@ class InventoryViewModel extends ChangeNotifier {
   List<InventoryBalanceItem> _balances = const [];
   List<InventoryReservationItem> _reservations = const [];
 
-  InventoryViewModel({required IInventoryRepository repository})
-    : _repository = repository;
+  InventoryViewModel({required this._repository});
 
   String? get workspaceId => _workspaceId;
   String get searchQuery => _searchQuery;

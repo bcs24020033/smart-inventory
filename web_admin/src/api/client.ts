@@ -20,6 +20,7 @@ export class SmartInventoryApiClient {
   private workspaceId: string | null = null;
   private onTokensUpdated?: (accessToken: string, refreshToken: string) => void;
   private onUnauthorized?: () => void;
+  private refreshInFlight: Promise<boolean> | null = null;
 
   configure(opts: {
     accessToken: string | null;
@@ -97,24 +98,76 @@ export class SmartInventoryApiClient {
 
   private async tryRefresh(): Promise<boolean> {
     if (!this.refreshToken) return false;
-    try {
-      const res = await fetch(this.buildUrl('/auth/refresh'), {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ refreshToken: this.refreshToken }),
-      });
-      if (!res.ok) return false;
-      const data = await res.json();
-      if (data.accessToken && data.refreshToken) {
-        this.accessToken = data.accessToken;
-        this.refreshToken = data.refreshToken;
-        this.onTokensUpdated?.(data.accessToken, data.refreshToken);
-        return true;
-      }
-      return false;
-    } catch {
-      return false;
+    // Deduplicate concurrent refresh attempts so single-use rotated refresh tokens
+    // do not race and log out the user during Promise.all workspace reloads.
+    if (this.refreshInFlight) {
+      return this.refreshInFlight;
     }
+    const tokenToUse = this.refreshToken;
+    this.refreshInFlight = (async () => {
+      try {
+        const res = await fetch(this.buildUrl('/auth/refresh'), {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ refreshToken: tokenToUse }),
+        });
+        if (!res.ok) return false;
+        const data = await res.json();
+        if (data.accessToken && data.refreshToken) {
+          this.accessToken = data.accessToken;
+          this.refreshToken = data.refreshToken;
+          this.onTokensUpdated?.(data.accessToken, data.refreshToken);
+          return true;
+        }
+        return false;
+      } catch {
+        return false;
+      } finally {
+        this.refreshInFlight = null;
+      }
+    })();
+    return this.refreshInFlight;
+  }
+
+  async downloadCsv(
+    type: 'balances' | 'transactions' | 'audit',
+    allowRefresh = true,
+  ): Promise<{ csv: string; filename: string }> {
+    const headers: Record<string, string> = { Accept: 'text/csv' };
+    if (this.accessToken) headers.Authorization = `Bearer ${this.accessToken}`;
+    if (this.workspaceId) headers['X-Workspace-Id'] = this.workspaceId;
+
+    const res = await fetch(this.buildUrl(`/reports/export?type=${encodeURIComponent(type)}`), {
+      method: 'GET',
+      headers,
+    });
+
+    if (res.status === 401 && allowRefresh && this.refreshToken) {
+      const refreshed = await this.tryRefresh();
+      if (refreshed) {
+        return this.downloadCsv(type, false);
+      }
+      this.onUnauthorized?.();
+    }
+
+    const body = await res.text();
+    if (!res.ok) {
+      let msg = `Export failed with HTTP ${res.status}`;
+      let code = 'EXPORT_ERROR';
+      try {
+        const parsed = JSON.parse(body);
+        if (parsed.message) msg = String(parsed.message);
+        if (parsed.error) code = String(parsed.error);
+      } catch {
+        // plain text
+      }
+      throw new ApiError(res.status, code, msg);
+    }
+
+    const cd = res.headers?.get?.('content-disposition') || '';
+    const match = /filename="([^"]+)"/.exec(cd);
+    const filename = match?.[1] || `smart_inventory_${type}.csv`;
+    return { csv: body, filename };
   }
 
   async login(email: string, password: string): Promise<AuthSession> {

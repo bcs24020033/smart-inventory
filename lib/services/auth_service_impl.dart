@@ -44,14 +44,11 @@ class AuthServiceImpl implements IAuthService {
   List<Map<String, dynamic>> _lastServerWorkspaces = const [];
 
   AuthServiceImpl({
-    required ISecureStorageService secureStorage,
-    HttpRestApiService? httpApi,
-    bool allowLocalFallback = false,
-    String defaultUserId = 'usr_owner_01',
-  }) : _secureStorage = secureStorage,
-       _httpApi = httpApi,
-       _allowLocalFallback = allowLocalFallback,
-       _defaultUserId = defaultUserId;
+    required this._secureStorage,
+    this._httpApi,
+    this._allowLocalFallback = false,
+    this._defaultUserId = 'usr_owner_01',
+  });
 
   String? get lastDisplayName => _lastDisplayName;
   String? get lastEmail => _lastEmail;

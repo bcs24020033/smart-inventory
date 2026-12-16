@@ -120,10 +120,7 @@ class SyncMonitorView extends StatelessWidget {
                       ),
                     ),
                     TextButton.icon(
-                      onPressed: () => showGlassBottomSheet<void>(
-                        context: context,
-                        builder: (_) => _EditApiUrlSheet(syncVm: syncVm),
-                      ),
+                      onPressed: () => showApiUrlConfigSheet(context, syncVm),
                       icon: const Icon(Icons.edit_outlined, size: 16),
                       label: const Text('Edit URL'),
                     ),
@@ -132,6 +129,7 @@ class SyncMonitorView extends StatelessWidget {
                 const SizedBox(height: 4),
                 Text(
                   'Endpoint: ${syncVm.configuredApiBaseUrl}\n'
+                  'Last synced: ${syncVm.lastSyncedAt != null ? syncVm.lastSyncedAt!.toLocal().toString().substring(11, 19) : "Not yet synced"}\n'
                   'Headers: Authorization, X-Workspace-Id, Idempotency-Key, X-Payload-Hash, If-Match (no X-Fencing-Token)',
                   style: Theme.of(context).textTheme.labelSmall,
                 ),
@@ -216,6 +214,13 @@ class SyncMonitorView extends StatelessWidget {
                       isPrimary: false,
                       onPressed: syncVm.purgeAcknowledged,
                     ),
+                    if (syncVm.issueCount > 0)
+                      GlassButton(
+                        label: 'Retry All Blocked (${syncVm.issueCount})',
+                        icon: Icons.replay_rounded,
+                        isPrimary: false,
+                        onPressed: syncVm.retryAllBlockedOperations,
+                      ),
                   ],
                 ),
               ],
@@ -276,6 +281,17 @@ class SyncMonitorView extends StatelessWidget {
   }
 }
 
+/// Shared Liquid Glass bottom sheet to configure or reset the active REST API base URL.
+Future<void> showApiUrlConfigSheet(
+  BuildContext context,
+  SyncViewModel syncVm,
+) {
+  return showGlassBottomSheet<void>(
+    context: context,
+    builder: (_) => _EditApiUrlSheet(syncVm: syncVm),
+  );
+}
+
 class _EditApiUrlSheet extends StatefulWidget {
   final SyncViewModel syncVm;
 
@@ -301,6 +317,15 @@ class _EditApiUrlSheetState extends State<_EditApiUrlSheet> {
     super.dispose();
   }
 
+  void _save() {
+    final err = widget.syncVm.updateApiBaseUrl(_urlCtrl.text);
+    if (err != null) {
+      setState(() => _errorText = err);
+      return;
+    }
+    Navigator.of(context).pop();
+  }
+
   @override
   Widget build(BuildContext context) {
     return Padding(
@@ -315,7 +340,8 @@ class _EditApiUrlSheetState extends State<_EditApiUrlSheet> {
           ),
           const SizedBox(height: AppSpacing.xs),
           Text(
-            'Updates live HttpRestApiService target (e.g. http://10.0.2.2:4000/api/v1).',
+            'Updates live HttpRestApiService target and persists across restarts '
+            '(e.g. $kDefaultApiBaseUrl or http://<LAN-IP>:4000/api/v1).',
             style: Theme.of(context).textTheme.labelSmall,
           ),
           const SizedBox(height: AppSpacing.md),
@@ -327,19 +353,34 @@ class _EditApiUrlSheetState extends State<_EditApiUrlSheet> {
             controller: _urlCtrl,
             label: 'REST API Base URL',
             prefixIcon: Icons.link_rounded,
+            keyboardType: TextInputType.url,
+            textInputAction: TextInputAction.done,
+            onSubmitted: (_) => _save(),
           ),
           const SizedBox(height: AppSpacing.md),
-          GlassButton(
-            label: 'Save Endpoint',
-            icon: Icons.check_rounded,
-            onPressed: () {
-              final err = widget.syncVm.updateApiBaseUrl(_urlCtrl.text);
-              if (err != null) {
-                setState(() => _errorText = err);
-                return;
-              }
-              Navigator.of(context).pop();
-            },
+          Row(
+            children: [
+              Expanded(
+                child: GlassButton(
+                  label: 'Reset Default',
+                  icon: Icons.restart_alt_rounded,
+                  isPrimary: false,
+                  onPressed: () async {
+                    await widget.syncVm.resetApiBaseUrlToDefault();
+                    if (!context.mounted) return;
+                    Navigator.of(context).pop();
+                  },
+                ),
+              ),
+              const SizedBox(width: AppSpacing.sm),
+              Expanded(
+                child: GlassButton(
+                  label: 'Save Endpoint',
+                  icon: Icons.check_rounded,
+                  onPressed: _save,
+                ),
+              ),
+            ],
           ),
         ],
       ),

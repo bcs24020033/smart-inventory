@@ -44,6 +44,27 @@ export function registerInventoryRoutes(app, { db, env }) {
   app.get('/api/v1/inventory/transactions', async (request, reply) => {
     const ctx = resolveWorkspaceContext(request, db, env, { requireActive: false });
     const limit = Math.min(Math.max(Number(request.query?.limit || 100), 1), 500);
+    const typeFilter = String(request.query?.type || '').trim().toUpperCase();
+    const statusFilter = String(request.query?.status || '').trim().toUpperCase();
+    const search = String(request.query?.q || '').trim().toLowerCase();
+
+    const clauses = ['t.workspace_id = ?'];
+    const params = [ctx.workspace.id];
+    if (typeFilter) {
+      clauses.push('t.transaction_type = ?');
+      params.push(typeFilter);
+    }
+    if (statusFilter) {
+      clauses.push('t.status = ?');
+      params.push(statusFilter);
+    }
+    if (search) {
+      clauses.push('(LOWER(p.sku) LIKE ? OR LOWER(p.name) LIKE ? OR LOWER(COALESCE(t.notes, \'\')) LIKE ? OR LOWER(l.code) LIKE ?)');
+      const like = `%${search}%`;
+      params.push(like, like, like, like);
+    }
+    params.push(limit);
+
     const transactions = cloneRows(
       db
         .prepare(`
@@ -62,11 +83,11 @@ export function registerInventoryRoutes(app, { db, env }) {
           JOIN units_of_measure u ON u.id = t.unit_id
           LEFT JOIN users cu ON cu.id = t.created_by_user_id
           LEFT JOIN users au ON au.id = t.approved_by_user_id
-          WHERE t.workspace_id = ?
+          WHERE ${clauses.join(' AND ')}
           ORDER BY t.created_at DESC
           LIMIT ?
         `)
-        .all(ctx.workspace.id, limit),
+        .all(...params),
     );
     return reply.send({ transactions });
   });

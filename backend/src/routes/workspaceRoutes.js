@@ -335,17 +335,33 @@ export function registerWorkspaceRoutes(app, { db, env }) {
   app.get('/api/v1/audit-logs', async (request, reply) => {
     const ctx = resolveWorkspaceContext(request, db, env, { requireActive: false, permission: 'audit:read' });
     const limit = Math.min(Math.max(Number(request.query?.limit || 100), 1), 500);
+    const actionFilter = String(request.query?.action || '').trim().toUpperCase();
+    const search = String(request.query?.q || '').trim().toLowerCase();
+
+    const clauses = ['a.workspace_id = ?'];
+    const params = [ctx.workspace.id];
+    if (actionFilter) {
+      clauses.push('a.action = ?');
+      params.push(actionFilter);
+    }
+    if (search) {
+      clauses.push('(LOWER(a.action) LIKE ? OR LOWER(a.summary) LIKE ? OR LOWER(COALESCE(u.email, \'\')) LIKE ?)');
+      const like = `%${search}%`;
+      params.push(like, like, like);
+    }
+    params.push(limit);
+
     const logs = cloneRows(
       db
         .prepare(`
           SELECT a.*, u.email AS actor_email, u.display_name AS actor_name
           FROM audit_logs a
           LEFT JOIN users u ON u.id = a.actor_user_id
-          WHERE a.workspace_id = ?
+          WHERE ${clauses.join(' AND ')}
           ORDER BY a.created_at DESC
           LIMIT ?
         `)
-        .all(ctx.workspace.id, limit),
+        .all(...params),
     );
     return reply.send({ auditLogs: logs });
   });
