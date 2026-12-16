@@ -1,91 +1,84 @@
 # Smart Inventory — Public GitHub Repository Publication Report
 
-**Overall Priority 3 Status:** `PARTIALLY COMPLETED` (Security & Privacy Audit, `.gitignore` Hardening, `README.md` 12-Section Polish, Local Git Commit: `COMPLETED` / `VERIFIED`; Public GitHub Repository Creation & Push: `BLOCKED` pending explicit Owner decision on target repository name, visibility, and branch strategy)  
-**Git Branch / Code Commit:** `feat/cloud-supabase-drift-gate1-5` (`437d4b05cc6dc4853c7567b2d7da72d7a1c869e2`)  
-**GitHub CLI Account Detected:** `bcs24020033` (`gh v2.106.1`, scopes: `gist`, `read:org`, `repo`, `workflow`)  
-**Unrelated Repository Safety Check:** `VERIFIED` — `git remote -v` is currently empty; **zero** unrelated repositories (including `bcs24020033/CineGraph-Public-Demo`) were touched, referenced, or pushed to.
+**Final Status:** `PUBLISHED AND VERIFIED`  
+**Publication Strategy:** Option B — Clean Snapshot Publication (Orphan `main` branch; zero development branch history pushed; zero force-pushes; zero unrelated repositories modified)
 
 ---
 
-## 1. Completed Tasks
+## 1. Repository URL
 
-| Task | Status | Evidence / Outcome |
+`https://github.com/bcs24020033/smart-inventory`
+
+---
+
+## 2. Repository Visibility
+
+`PUBLIC` (`private: false`, `visibility: "public"` — verified via both `gh api repos/bcs24020033/smart-inventory` and unauthenticated `HEAD https://github.com/bcs24020033/smart-inventory` returning `HTTP 200`).
+
+---
+
+## 3. Default Branch
+
+`main` (`default_branch: "main"` — the **only** branch pushed to `origin`; `REMOTE_TAG_COUNT=0`).
+
+---
+
+## 4. Published Commit SHA
+
+- **Live `origin/main` HEAD SHA:** `24e7124ce70360dc9f6751541eed53e6c330d0b4`
+  - Root orphan snapshot commit: `85001b850a7f230bf05a56b19f5a47529734c079` (`ORPHAN_PARENT_COUNT=0`, `feat: publish finalized Smart Inventory snapshot (CSS3344 MAD 2026)`)
+  - Fast-forward cleanup commit: `24e7124ce70360dc9f6751541eed53e6c330d0b4` (`chore(cleanup): untrack generated android Gradle problems report and ignore android/build/`)
+- **Preserved Local History (Untouched):**
+  - Local branches preserved: `master`, `feat/mad-assignment-compliance`, `feat/cloud-supabase-drift-gate1-5`, `backup/pre-remediation-74ed22b`, plus `main`
+  - Local tags preserved: `db-first-verified-20261216`, `hold-baseline-20261216`, `pre-gate1-5-baseline-20261216`, `pre-mad-baseline-20261216`, `pre-remediation-baseline-20261216`
+
+---
+
+## 5. Files and Folders Published (`358` Total Files on `origin/main`)
+
+| Directory / Deliverable | Status on Live `origin/main` | Representative Verified Files |
 |---|---|---|
-| Git Branch, Tags, Remotes & History Inspection | `COMPLETED` | Verified active branch `feat/cloud-supabase-drift-gate1-5`, 4 local branches (`master`, `feat/mad-assignment-compliance`, `feat/cloud-supabase-drift-gate1-5`, `backup/pre-remediation-74ed22b`), 5 preserved tags (`db-first-verified-20261216`, `hold-baseline-20261216`, `pre-gate1-5-baseline-20261216`, `pre-mad-baseline-20261216`, `pre-remediation-baseline-20261216`), and empty `git remote -v`. Zero tags or branches deleted. |
-| Comprehensive Secret & Sensitive File Audit | `VERIFIED` | Scanned tracked and untracked files for API keys (`AIza*`, `sk-*`, `ghp_*`, `gho_*`, `github_pat_*`, `sbp_*`), JWT tokens (`eyJhbGci*`), private keys (`BEGIN * PRIVATE KEY`), hardcoded `supabase.co`/`postgresql://`/`service_role`, `.env`, `.jks`, `.keystore`, `.cer`, `.pem`, `key.properties`, `google-services.json`, `*.db`/`*.sqlite`, `node_modules/`, and `web_admin/dist/`. **Result: `0` secrets / sensitive files found.** |
-| Personal Information & Local Workstation Path Privacy Audit + Remediation | `VERIFIED` | Initial scan detected hardcoded local workstation paths across `68` Markdown documentation files (`0` in code files). All `68` Markdown files were sanitized to portable placeholders (`<repo-root>`, `<ANDROID_SDK>`, `<FLUTTER_SDK>`, etc.) and `docs/final_handover/Smart_Inventory_MAD_Technical_Report.pdf` (`511,270` bytes) was regenerated cleanly. Re-scan returned **`0` remaining occurrences** (`git grep` exit `1`). |
-| Root `.gitignore` Hardening | `COMPLETED` | Added explicit exclusions for `backend/uploads/`, `backend/certs/`, `backend/node_modules/`, `web_admin/node_modules/`, `web_admin/dist/`, `*.cer`, `*.pem`, `*.key`, `*.p12`, and `google-services.json` alongside existing `.env`, `*.db`, `*.sqlite`, `*.keystore`, `*.jks`, and `key.properties` rules. |
-| Root `README.md` Polish (All 12 Required Sections) | `COMPLETED` | Updated root `README.md` with: (1) Project Overview, (2) System Architecture diagram, (3) Technology Stack, (4) Core Features, (5) Installation Prerequisites, (6) Backend Setup, (7) Database Setup (Supabase PG17 + SQLite/Drift v2), (8) Web Admin Setup, (9) Flutter Mobile Setup, (10) Testing & Verification Instructions, (11) Android APK Information (with verified size & SHA-256), and (12) Assignment Information. |
-| Clean Local Git Commit | `VERIFIED` | Committed all verified Priority 1–3 code, test, `.gitignore`, `README.md`, sanitized docs, and regenerated PDF on `feat/cloud-supabase-drift-gate1-5` as commit `437d4b05cc6dc4853c7567b2d7da72d7a1c869e2` (followed by a clean docs commit for the 4 final handover reports). |
-| GitHub Account & Existing Repository Check (Read-Only) | `COMPLETED` | Confirmed `gh auth status` is logged in as `bcs24020033` and no existing Smart Inventory repository exists (`CineGraph-Public-Demo`, `styletsapp`, `android_client`, `mad_lab3`, `MAD_Lab2`, `webtech`, `saveplate-demo`, `saveplate`, `big-data` are unrelated and untouched). |
+| **Root Project & Config** | `VERIFIED` | `README.md` (`10,867` bytes), `.gitignore` (`1,265` bytes), `pubspec.yaml`, `pubspec.lock`, `analysis_options.yaml`, `render.yaml`, `scripts/start_local_demo.ps1` |
+| **Flutter Mobile App (`lib/`, `android/`, `test/`, `web/`)** | `VERIFIED` | `lib/main.dart`, `lib/data/local/app_database.dart`, `lib/data/local/app_database.g.dart`, `lib/data/repositories/drift_inventory_repository.dart`, `android/app/src/main/kotlin/com/smartinventory/smart_inventory/MainActivity.kt`, `21` Flutter test files in `test/` |
+| **React Web Admin (`web_admin/`)** | `VERIFIED` | `web_admin/package.json`, `web_admin/src/App.tsx`, `web_admin/src/api/client.ts`, `web_admin/src/pages/*`, `web_admin/src/__tests__/*` |
+| **Architecture A Backends (`backend/`)** | `VERIFIED` | `backend/package.json`, `backend/src/app.js`, `backend/src/server.js`, `backend/src/adminServer.js`, `backend/src/db/databaseAdapter.js`, `backend/src/db/postgresConnection.js`, `backend/scripts/verify_supabase_cloud.mjs`, `backend/.env.example`, `8` backend test files in `backend/test/` |
+| **Supabase PostgreSQL Migrations (`backend/supabase/migrations/`)** | `VERIFIED` | `001_initial_schema.sql` (`21,135` bytes), `002_rls_and_workspace_isolation.sql` (`4,276` bytes), `003_seed_reference_data.sql` (`1,278` bytes) |
+| **Documentation & Technical Report (`docs/`)** | `VERIFIED` | `docs/final_handover/Smart_Inventory_MAD_Technical_Report.pdf` (`511,270` bytes), `docs/final_handover/MAD_TECHNICAL_REPORT.md` (`32,237` bytes), `docs/database/SUPABASE_SETUP_GUIDE.md`, `docs/final_handover/*` |
+| **Excluded Artifacts (Verified Absent from Remote)** | `VERIFIED` | `.env`, `backend/.env`, `*.jks`, `*.keystore`, `key.properties`, `*.cer`, `*.pem`, `*.db`, `*.sqlite`, `node_modules/`, `web_admin/dist/`, `build/` (including local Debug APK `190.98 MB`), `android/build/` |
 
 ---
 
-## 2. Pending / Blocked Tasks
+## 6. Security & Privacy Scan Results
 
-| Task | Status | Exact Reason |
+| Check | Scope | Result | Status |
+|---|---|---|---|
+| GitHub Auth & Target Repo Pre-Check | `gh api user` (`bcs24020033`), `gh repo view bcs24020033/smart-inventory` | Authenticated as `bcs24020033`; target repo did not exist prior to creation (`exit 1`) | `VERIFIED` |
+| Secret / Credential Scan | `AIza*`, `sk-*`, `ghp_*`, `gho_*`, `github_pat_*`, `sbp_*`, `eyJhbGci*`, `BEGIN * PRIVATE KEY`, `service_role` | `0` matches (`SECRET_SCAN_EXIT=1`) | `VERIFIED` |
+| Local Workstation Path Scan | OS user home / local drive paths across tracked snapshot | `0` matches (`PATH_SCAN_EXIT=1`; all `68` docs sanitized and PDF regenerated prior to orphan branch creation) | `VERIFIED` |
+| Sensitive Files / Caches in Live Remote Tree | Full recursive GitHub tree (`358` blobs, `truncated: false`) | `0` sensitive/cache files (`REMOTE_SENSITIVE_OR_CACHE_COUNT=0`) | `VERIFIED` |
+| Unrelated Repository Protection | `bcs24020033/CineGraph-Public-Demo` and all other account repos | `0` modifications; `origin` points exclusively to `https://github.com/bcs24020033/smart-inventory.git` | `VERIFIED` |
+
+---
+
+## 7. Post-Publication Verification Evidence
+
+Executed directly against live GitHub after pushing `main`:
+
+| Verification Check | Observed Live Result | Status |
 |---|---|---|
-| Create New Public GitHub Repository & Push (`bcs24020033/smart-inventory`) | `BLOCKED` | Requires explicit Owner approval of: (1) exact public repository name (recommended: `smart-inventory`), (2) public visibility confirmation, and (3) branch/history publication strategy (Option A vs Option B below). |
+| Unauthenticated Public URL Access (`HEAD https://github.com/bcs24020033/smart-inventory`) | `HTTP 200` | `VERIFIED` |
+| Live Repository Visibility & Default Branch (`gh api repos/bcs24020033/smart-inventory`) | `visibility: "public"`, `private: false`, `default_branch: "main"` | `VERIFIED` |
+| Remote Branches & Tags (`gh api .../branches`, `.../tags`) | Single branch `main` at `24e7124ce70360dc9f6751541eed53e6c330d0b4`; `0` tags | `VERIFIED` |
+| README Rendering (`gh api .../readme`) | `README.md` (`10,867` bytes) at `https://github.com/bcs24020033/smart-inventory/blob/main/README.md` | `VERIFIED` |
+| Flutter, Web Admin, Backend, Migrations & Technical Report PDF (`git/trees/main?recursive=1`) | All `17/17` probed paths present (`358` total files); `Smart_Inventory_MAD_Technical_Report.pdf` = `511,270` bytes | `VERIFIED` |
+| No Secrets / Build Caches Exposed | `REMOTE_SENSITIVE_OR_CACHE_COUNT=0` | `VERIFIED` |
 
 ---
 
-## 3. Security & Privacy Audit Results
+## 8. Remaining Blockers (Outside GitHub Publication)
 
-| Audit Category | Pattern / Scope Checked | Findings Before Fix | Findings At HEAD | Status |
-|---|---|---|---|---|
-| Cloud / API Secrets & Tokens | `AIza*`, `sk-*`, `ghp_*`, `gho_*`, `github_pat_*`, `sbp_*`, `eyJhbGci*`, `BEGIN * PRIVATE KEY`, `service_role` | `0` | `0` | `VERIFIED` |
-| Environment & Signing Artifacts | `.env`, `backend/.env`, `*.jks`, `*.keystore`, `key.properties`, `*.cer`, `*.pem`, `*.p12`, `google-services.json`, `*.db`, `*.sqlite` | `0` tracked | `0` tracked | `VERIFIED` |
-| Build / Dependency Bloat | `node_modules/`, `web_admin/dist/`, `build/`, `backend/uploads/`, `backend/data/` | `0` tracked | `0` tracked | `VERIFIED` |
-| Hardcoded Local Machine Paths | OS user home & local drive paths across tracked + untracked files | `68` `.md` docs (`0` code files) | `0` in HEAD tree | `VERIFIED` |
-| Historical Commit Notice | Commits prior to `437d4b0` in local Git history | Old `.md` diffs contain local paths (**zero secrets**) | Preserved intact (no history rewrite / no force-push performed) | Informational (see Option B below) |
-
----
-
-## 4. Commands Executed & Evidence
-
-- `git branch -vv`, `git remote -v`, `git tag -l`, `git log -n 8 --oneline --decorate`, `git status -s`
-- `gh --version` (`2.106.1`), `gh auth status` (`Logged in to github.com account bcs24020033`), `gh repo list --limit 20` (read-only)
-- Path sanitization across `68` Markdown files + PDF regeneration (`Smart_Inventory_MAD_Technical_Report.pdf`, `511,270` bytes)
-- `git grep -i "Users[/\\]Ling"` -> Exit `1` (**0 matches**)
-- `git grep -n -E "(AIza...|sk-...|ghp_...|gho_...|github_pat_...|sbp_...|BEGIN ... PRIVATE KEY|eyJhbGci...)"` -> Exit `1` (**0 matches**)
-- `git add -A && git commit -m "feat(cloud-and-release): finalize async PG17 backend, Supabase TLS/harness, privacy sanitization, and MAD handover docs"` -> Commit `437d4b05cc6dc4853c7567b2d7da72d7a1c869e2`
-
----
-
-## 5. Files Modified (Priority 3)
-
-- Modified: `.gitignore`
-- Modified: `README.md`
-- Sanitized (`68` Markdown documentation files across `docs/` and root `phase2_*.md` / `gradle_validation_baseline.md`)
-- Regenerated: `docs/final_handover/Smart_Inventory_MAD_Technical_Report.pdf`
-- Created: `docs/final_handover/GITHUB_PUBLICATION_REPORT.md`
-
----
-
-## 6. Exact Owner Approval & Publication Commands Required
-
-To publish Smart Inventory to a **brand-new public GitHub repository** under `bcs24020033` (never touching `CineGraph-Public-Demo` or any existing repo), choose **Option A** or **Option B**:
-
-### Option A — Publish Full Commit History (Fastest; Zero Secrets in History)
-```powershell
-# Merge verified feature branch cleanly into master (fast-forward / no force-push)
-git checkout master
-git merge --no-ff feat/cloud-supabase-drift-gate1-5 -m "chore(release): merge verified Smart Inventory cloud & MAD deliverables"
-
-# Create NEW public repository and push
-gh repo create bcs24020033/smart-inventory --public --source=. --remote=origin --push --description "Smart Inventory — Offline-First Inventory & FEFO Expiration Tracker (Flutter + Fastify + Supabase PG17 + React Web Admin)"
-```
-
-### Option B — Publish Clean Single-Commit Public Snapshot (Zero Local Paths Even in Git History)
-```powershell
-# Create a clean orphan branch from verified HEAD (preserves all local branches & tags untouched)
-git checkout --orphan main
-git commit -m "feat: initial public release of Smart Inventory (CSS3344 MAD 2026)"
-
-# Create NEW public repository and push only the clean 'main' branch
-gh repo create bcs24020033/smart-inventory --public --description "Smart Inventory — Offline-First Inventory & FEFO Expiration Tracker (Flutter + Fastify + Supabase PG17 + React Web Admin)"
-git remote add origin https://github.com/bcs24020033/smart-inventory.git
-git push -u origin main
-```
-
-*(Note: Remember to fill team member names/IDs in `README.md` Section 12 and `docs/final_handover/MAD_TECHNICAL_REPORT.md` before final academic submission.)*
+- **GitHub Publication:** **None (`PUBLISHED AND VERIFIED`)**.
+- **Optional Academic Submission Polish (Owner Action):** Fill final team member names and student IDs in `README.md` Section 12 and `docs/final_handover/MAD_TECHNICAL_REPORT.md` when ready, then push a normal update commit to `origin/main`.
+- **Unrelated Project Blockers (Tracked Separately):**
+  - Priority 1 — Live remote Supabase PostgreSQL run awaits Owner's Supabase `DATABASE_URL` (`SUPABASE_CLOUD_INTEGRATION_REPORT.md`).
+  - Priority 2 — Physical Android handset 14-point QA awaits connecting a physical Android phone (`PHYSICAL_ANDROID_DEVICE_TEST_REPORT.md`).
