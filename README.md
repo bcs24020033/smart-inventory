@@ -19,30 +19,30 @@ Key engineering pillars:
 
 ```text
 +----------------------------------+        +-----------------------------------+
-|   Flutter Android Mobile App     |        |    React Web Admin Portal (:5173) |
-|  (MVVM + Provider + Drift v2)    |        |   (TypeScript + Vite + M3 Theme)  |
+|   Flutter Android Mobile App     |        | Python Streamlit Web Admin        |
+|  (MVVM + Provider + Drift v2)    |        | (streamlit_admin/app.py — Cloud)  |
 +----------------+-----------------+        +-----------------+-----------------+
-                 | HTTPS / REST                               | HTTPS / REST
-                 | aud: smart-inventory-user                  | aud: smart-inventory-admin
-                 v                                            v
-+----------------+-----------------+        +-----------------+-----------------+
-|   Fastify User Backend (:4000)   |        |  Fastify Admin Backend (:4001)    |
-| Auth, Guest, Catalog, Movements, |        | Admin Gate, Governance, RBAC,     |
-| Transfers, Media Uploads, Sync   |        | Audit Logs, Dashboard, CSV Export |
-+----------------+-----------------+        +-----------------+-----------------+
+                 | HTTPS / REST                               | TLS (sslmode=require)
+                 | aud: smart-inventory-user                  | Per-session RBAC + RLS
+                 v                                            |
++----------------+-----------------+                          |
+|   Fastify User Backend (:4000)   |                          |
+| Auth, Guest, Catalog, Movements, |                          |
+| Transfers, Media Uploads, Sync   |                          |
++----------------+-----------------+                          |
                  |                                            |
                  +---------------------+----------------------+
                                        |
-                         Unified Async DatabaseAdapter
                       +----------------+----------------+
                       |                                 |
                       v                                 v
       +---------------+---------------+   +-------------+--------------+
-      |  Supabase PostgreSQL 17       |   |  Local SQLite WAL          |
-      |  (Primary Cloud DB, RLS,      |   |  (Zero-Config Local Dev    |
-      |   PL/pgSQL Triggers, TLS)     |   |   & Offline Fallback)      |
+      |  Supabase PostgreSQL 17.12    |   |  Local SQLite WAL          |
+      |  (Primary Cloud DB, 26 Tables,|   |  (Zero-Config Local Dev    |
+      |   21 RLS Policies, Triggers)  |   |   & Isolated Unit Tests)   |
       +-------------------------------+   +----------------------------+
 ```
+*(Legacy React + Fastify Admin Backend `web_admin/` + `backend/src/adminServer.js` are preserved in-repo as rollback reference.)*
 
 ---
 
@@ -53,7 +53,8 @@ Key engineering pillars:
 | **Mobile Application** | Flutter (`3.x`), Dart (`3.x`), Provider (`ChangeNotifier` MVVM), Drift (`SQLite v2`, `21` tables, `3` DAOs), Kotlin Native Platform Channels (`MainActivity.kt`), `mobile_scanner` |
 | **User & Admin Backends** | Node.js (ESM), Fastify `v5`, `@fastify/cors`, `@fastify/multipart`, `pg` (`node-postgres`), `node:sqlite`, `@electric-sql/pglite` (PG17 test engine) |
 | **Cloud & Local Databases** | Supabase PostgreSQL 17 (Supavisor Session Pooler `:5432`, RLS policies, PL/pgSQL immutability triggers) + Local SQLite WAL + Mobile Drift v2 |
-| **Web Admin Portal** | React 18, TypeScript, Vite, Vitest, React Testing Library |
+| **Web Admin Portal (Primary)** | Python 3.11+, Streamlit (`streamlit_admin/`), `psycopg[binary]`, Plotly, Pandas, Pytest (Streamlit Community Cloud $0/no-card deployment) |
+| **Web Admin Portal (Legacy Archive)** | React 19, TypeScript, Vite (`web_admin/` — retained as rollback reference) |
 | **Security & Auth** | Scrypt password hashing, HMAC-SHA256 JWT with audience isolation (`smart-inventory-user` vs `smart-inventory-admin`), refresh token rotation, live token revocation, RBAC + custom roles |
 
 ---
@@ -122,18 +123,19 @@ Full setup, Free Plan sizing, TLS CA pinning, and backup/rollback instructions: 
 
 ---
 
-## 8. Web Admin Setup (`web_admin/`)
+## 8. Web Admin Setup — Python Streamlit (`streamlit_admin/`)
 
 ```bash
-cd web_admin
-npm install
-npm run dev          # Starts Vite dev server on http://localhost:5173
+pip install -r streamlit_admin/requirements.txt
+cp streamlit_admin/.streamlit/secrets.toml.example streamlit_admin/.streamlit/secrets.toml
+# Fill DATABASE_URL in streamlit_admin/.streamlit/secrets.toml (never commit secrets.toml)
+streamlit run streamlit_admin/app.py
 ```
 
-Production build:
-```bash
-npm run build        # Outputs static bundle to web_admin/dist/
-```
+- **Public Free Hosting ($0 / No Bank Card):** Deploy `streamlit_admin/app.py` directly on **Streamlit Community Cloud**. See [`docs/streamlit_migration/DEPLOYMENT_GUIDE.md`](docs/streamlit_migration/DEPLOYMENT_GUIDE.md).
+- **Migration Docs:** See [`docs/streamlit_migration/`](docs/streamlit_migration/) (`MIGRATION_PLAN.md`, `FUNCTIONAL_MAPPING.md`, `SECURITY_REVIEW.md`, `DATABASE_COMPATIBILITY.md`, `TEST_REPORT.md`, `DEPLOYMENT_GUIDE.md`, `MIGRATION_COMPLETION_REPORT.md`).
+
+*(Legacy React Web Admin archive under `web_admin/` can still be built locally via `cd web_admin && npm install && npm run build` if needed for rollback.)*
 
 ---
 
@@ -154,16 +156,16 @@ flutter run --dart-define=API_BASE_URL=http://127.0.0.1:4000
 ## 10. Testing & Verification Instructions
 
 ```bash
-# 1. Backend Suite (34 tests: Auth, RBAC, Domain Math, Architecture A, Security, Real PG17 Migrations/RLS/HTTP E2E, .env/TLS)
+# 1. Python Streamlit Web Admin Suite (20 tests: Auth, Scrypt Parity, RBAC, D05/D07/D20, CSV, AppTest all 11 pages)
+python -m pytest streamlit_admin/tests -v
+
+# 2. Backend Suite (35 tests: Auth, RBAC, Domain Math, Architecture A, Security, Real PG17 Migrations/RLS/HTTP E2E, .env/TLS)
 cd backend && npm test
 
-# 2. Supabase Cloud Harness Self-Test (offline real PostgreSQL 17 via PGlite)
+# 3. Supabase Cloud Harness Self-Test (offline real PostgreSQL 17 via PGlite)
 cd backend && node scripts/verify_supabase_cloud.mjs --pglite-selftest
 
-# 3. Web Admin Suite (TypeScript strict check + 21 Vitest tests + Vite build)
-cd web_admin && npx tsc --noEmit && npm test && npm run build
-
-# 4. Flutter Static Analysis & Automated Tests (111 unit/widget/Drift/UI tests)
+# 4. Flutter Static Analysis & Automated Tests (116 unit/widget/Drift/UI tests)
 dart analyze lib/ test/
 flutter test --no-pub --no-version-check
 
