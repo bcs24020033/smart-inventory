@@ -16,7 +16,7 @@ This seventh read-only investigation resolves the remaining evidence gaps identi
 
 ## 1. Complete JNI Source Read Evidence (`jni 1.2.1`)
 
-All C/C++ source files and headers under `C:\Users\Ling\AppData\Local\Pub\Cache\hosted\pub.dev\jni-1.2.1\src\` were read in full:
+All C/C++ source files and headers under `<PUB_CACHE>\hosted\pub.dev\jni-1.2.1\src\` were read in full:
 
 | File Path | Total Line Count | Read Ranges | Entire File Read? | Android Compilation Conditions & Flags |
 | :--- | :---: | :---: | :---: | :--- |
@@ -34,7 +34,7 @@ All C/C++ source files and headers under `C:\Users\Ling\AppData\Local\Pub\Cache\
 ## 2. Original SQLite AAR Archive Verification (`sqlite3_flutter_libs 0.5.42`)
 
 * **AAR Archive File Path:**  
-  `C:\Users\Ling\.gradle\caches\modules-2\files-2.1\eu.simonbinder\sqlite3-native-library\3.52.0\17ce197cd3ff05fe29fe07d929153736dc17abc6\sqlite3-native-library-3.52.0.aar`
+  `<GRADLE_HOME>\caches\modules-2\files-2.1\eu.simonbinder\sqlite3-native-library\3.52.0\17ce197cd3ff05fe29fe07d929153736dc17abc6\sqlite3-native-library-3.52.0.aar`
 * **Inspection Method:** Read-only archive inspection via Python `zipfile.ZipFile`.
 * **Verified Archive Entries:**
   ```text

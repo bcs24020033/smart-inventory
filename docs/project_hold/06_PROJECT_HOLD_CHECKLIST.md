@@ -34,7 +34,7 @@
 | Check | Status | Verification Evidence |
 | :--- | :---: | :--- |
 | Existing baselines preserved untouched | **PASS** | `baseline_snapshot/` and `phase2_baseline_snapshot/` remain unmodified. |
-| New timestamped Project Hold backup created | **PASS** | `C:\Users\Ling\.gemini\antigravity-acp\brain\3de020f8-bf2f-45d2-8329-1b4f2018a8f1\scratch\project_hold_backup_20261216_1100` (**146 files**). |
+| New timestamped Project Hold backup created | **PASS** | `<local-agent-artifacts>` (**146 files**). |
 | Key build artifacts verified present in workspace | **PASS** | `build\app\outputs\flutter-apk\app-debug.apk` (`161,367,300 bytes`) and `web_admin\dist\` (`index.html`, `index-CDAUqNFU.js`, `index-DboBvZ_N.css`). |
 
 ---

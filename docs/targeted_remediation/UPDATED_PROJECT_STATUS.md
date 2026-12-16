@@ -1,7 +1,7 @@
 # Smart Inventory — Updated Project Status (Post-Targeted Remediation)
 
 - **Date:** 2026-12-16
-- **Project Root:** `C:\Users\Ling\StudioProjects\smart_inventory`
+- **Project Root:** `<repo-root>`
 - **Mission:** Targeted Defect Remediation from verified baseline `74ed22bd697e4a723507c10784daeb5af4b47a3b`
 
 ---

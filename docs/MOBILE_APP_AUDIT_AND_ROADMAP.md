@@ -1,7 +1,7 @@
 # Smart Inventory — Phase 0 Existing Project Audit & Full Mobile Development Roadmap
 
 **Generated:** `2026-12-12`
-**Project Root:** `C:\Users\Ling\StudioProjects\smart_inventory`
+**Project Root:** `<repo-root>`
 **Flutter / Dart Toolchain:** Flutter `3.50.1` (stable) • Dart `3.14.0`
 **Authoritative Design Baseline:** Revision 12A.6 (`A + B + A` consolidated) + Independent Review Suite (`12a6_r1`–`12a6_r7`) — **Preserved Read-Only**
 **Database Approval Gate Status:** **ACTIVE (§7)** — Production Drift tables, `.g.dart`, SQL DDL, and migrations remain deferred until F2.1 formal approval & Pre-DDL Tier-2 confirmation; all independent application layers (UI, navigation, Provider state management, domain engines, repository abstractions, offline sync engine, HTTP client, and tests) proceed immediately.

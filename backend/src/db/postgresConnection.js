@@ -1,3 +1,4 @@
+import fs from 'node:fs';
 import { Pool } from 'pg';
 import { DomainError } from '../domain/quantityMath.js';
 
@@ -100,9 +101,19 @@ export function createSupabasePool(config = {}) {
 
   let ssl = false;
   if (sslMode === 'verify-full' || sslMode === 'strict') {
+    let ca = config.caCert || undefined;
+    const caCertPath = config.caCertPath || process.env.SUPABASE_CA_CERT_PATH || '';
+    if (!ca && caCertPath) {
+      if (!fs.existsSync(caCertPath)) {
+        throw new Error(
+          `SUPABASE_TLS_CA_MISSING: Configured SUPABASE_CA_CERT_PATH does not exist: ${caCertPath}`,
+        );
+      }
+      ca = fs.readFileSync(caCertPath, 'utf8');
+    }
     ssl = {
       rejectUnauthorized: true,
-      ...(config.caCert ? { ca: config.caCert } : {}),
+      ...(ca ? { ca } : {}),
     };
   } else if (sslMode !== 'disable' && sslMode !== 'false' && sslMode !== '0') {
     ssl = { rejectUnauthorized: false };

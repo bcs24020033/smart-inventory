@@ -16,7 +16,7 @@ This fifth read-only investigation completes the remaining evidence gaps for the
 
 ## 1. Corrected Flutter SDK Source Line References
 
-Extracted directly from local Flutter 3.50.1 SDK files (`C:\Users\Ling\Downloads\flutter`):
+Extracted directly from local Flutter 3.50.1 SDK files (`<FLUTTER_SDK>`):
 
 | Constant Name | Exact Value | Exact File Path | Line Number |
 | :--- | :---: | :--- | :---: |
@@ -38,7 +38,7 @@ Extracted directly from local Flutter 3.50.1 SDK files (`C:\Users\Ling\Downloads
 
 ## 2. Complete Direct Plugin Source Inspections
 
-Inspected package directories in pub cache (`C:\Users\Ling\AppData\Local\Pub\Cache\hosted\pub.dev\`):
+Inspected package directories in pub cache (`<PUB_CACHE>\hosted\pub.dev\`):
 
 ### 2.1 `flutter_secure_storage 9.2.4`
 * **Directly Inspected Source Evidence:**

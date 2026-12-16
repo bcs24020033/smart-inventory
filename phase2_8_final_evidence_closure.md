@@ -18,7 +18,7 @@ This eighth read-only investigation completes 100% line-by-line reading of all C
 ## 1. Complete JNI Native Source Reading (`jni 1.2.1`)
 
 ### 1.1 Complete `global_jni_env.c` Read Verification
-* **Exact Path:** `C:\Users\Ling\AppData\Local\Pub\Cache\hosted\pub.dev\jni-1.2.1\src\third_party\global_jni_env.c`
+* **Exact Path:** `<PUB_CACHE>\hosted\pub.dev\jni-1.2.1\src\third_party\global_jni_env.c`
 * **Total Line Count:** **2758 Lines**
 * **Actual Read Ranges (100% Full Coverage Without Gaps):**
   - Range 1: Lines 1–250 (Read & Verified)
@@ -29,7 +29,7 @@ This eighth read-only investigation completes 100% line-by-line reading of all C
 * **Full Inspection Confirmed:** YES (All 2758 lines read in full).
 
 ### 1.2 Complete `dartjni.c` Read Verification
-* **Exact Path:** `C:\Users\Ling\AppData\Local\Pub\Cache\hosted\pub.dev\jni-1.2.1\src\dartjni.c`
+* **Exact Path:** `<PUB_CACHE>\hosted\pub.dev\jni-1.2.1\src\dartjni.c`
 * **Total Line Count:** **551 Lines**
 * **Actual Read Ranges:**
   - Range 1: Lines 1–200 (Read & Verified)
@@ -45,7 +45,7 @@ This eighth read-only investigation completes 100% line-by-line reading of all C
 ## 2. Original SQLite AAR Archive Verification (`sqlite3_flutter_libs 0.5.42`)
 
 * **Cached AAR File Path:**  
-  `C:\Users\Ling\.gradle\caches\modules-2\files-2.1\eu.simonbinder\sqlite3-native-library\3.52.0\17ce197cd3ff05fe29fe07d929153736dc17abc6\sqlite3-native-library-3.52.0.aar`
+  `<GRADLE_HOME>\caches\modules-2\files-2.1\eu.simonbinder\sqlite3-native-library\3.52.0\17ce197cd3ff05fe29fe07d929153736dc17abc6\sqlite3-native-library-3.52.0.aar`
 * **Archive Inspection Method:** Read-only inspection via Python `zipfile.ZipFile`.
 * **Verified Archive Entries:**
   ```text

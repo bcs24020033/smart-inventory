@@ -1,8 +1,8 @@
 # Smart Inventory — Whole-Project Discovery Map & Full Audit Report (Phases A & B)
 
 **Audit Date:** 2026-12-11  
-**Project Root:** `C:\Users\Ling\StudioProjects\smart_inventory`  
-**Artifact Archive:** `C:\Users\Ling\AppData\Local\Google\AndroidStudio2026.2.1\projects\smart_inventory.afc947a1\.artifacts\e9d9bad0-943f-4cce-a46c-2fe64e23542b\`  
+**Project Root:** `<repo-root>`  
+**Artifact Archive:** `<ide-artifact-archive>`  
 **Governance Alignment:** Confirmed Decisions `D01`–`D30`, `RBAC-01`–`03`, Three Independent Lifecycle Axes, `CM-01`–`CM-08` (Revision 12A.3).
 
 ---
@@ -13,7 +13,7 @@
 
 | Module / Subsystem | Location | Actual Implementation Status | Existing Functionality | Test Evidence | Missing Functionality / Defects |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| **Flutter Android Client — Foundation (F1)** | `C:\Users\Ling\StudioProjects\smart_inventory\lib\` | **Completed (Shell Only)** | `main.dart`, Liquid Glass theme (`core/theme/*`), 3 UI components (`GlassCard`, `GlassButton`, `StatusChip`), `FoundationHomeView`, `ThemeViewModel`, `SecureStorageService` | `dart analyze` exit 0 (0 errors, 0 warnings, 14 deprecation infos); `flutter test` 7/7 passed | `ThemeViewModel` lacks disposal guard for async `_loadThemeFromStorage()`; `GlassCard` gradient paints over `customSurfaceColor`. |
+| **Flutter Android Client — Foundation (F1)** | `<repo-root>\lib\` | **Completed (Shell Only)** | `main.dart`, Liquid Glass theme (`core/theme/*`), 3 UI components (`GlassCard`, `GlassButton`, `StatusChip`), `FoundationHomeView`, `ThemeViewModel`, `SecureStorageService` | `dart analyze` exit 0 (0 errors, 0 warnings, 14 deprecation infos); `flutter test` 7/7 passed | `ThemeViewModel` lacks disposal guard for async `_loadThemeFromStorage()`; `GlassCard` gradient paints over `customSurfaceColor`. |
 | **Flutter Android Client — Features (`M-01`..`M-15`)** | `lib/features/` | **Not Started (Empty)** | Only `lib/features/README.md` (4-line placeholder) | None | All 15 mobile screens, app navigation shell, auth/workspace/inventory/transfer/alerts/sync ViewModels & Repositories. |
 | **Database & Drift Layer (F2.2)** | `lib/services/database_service.dart` | **Blocked Shell** | 24-line `IDatabaseService` / `DatabaseService` boolean shell (`initialize`/`close` only); `drift`, `sqlite3_flutter_libs`, `drift_dev`, `build_runner` declared in `pubspec.yaml` | None | Zero `@DriftDatabase`, Drift tables, DAOs, `.g.dart` generated files, migrations, or SQLite triggers (**BLOCKED** by F2.1 approval & 24 Tier-1 `OPEN` blockers). |
 | **Android Gradle Build Configuration** | `android/` | **Hold / Threshold Defects** | Standard Flutter Android template (`com.smartinventory.smart_inventory`, JDK 17 target) | Static audit completed (`phase2_master_final_audit_report.md`); APK build not verified | `DEF-BUILD-01` AGP `9.1.0` < `9.1.1`; `DEF-BUILD-02` KGP `2.4.0` < `2.4.10`; `DEF-BUILD-03` Gradle `9.3.1` < `9.5.0`; `JAVA_HOME` JDK 27 vs Flutter JDK 21 mismatch. |
@@ -22,7 +22,7 @@
 | **F2.1 Revision 12A.3 Relationship Catalogue** | `.artifacts/.../revision_12a3/12a3_b_relationship_catalogue.md` | **Draft Complete (Phase C Verified)** | 17 H2 sections, 65 unique `REL-*` IDs, 70 unique `OPEN-*` IDs, `D01`–`D30`, `RBAC-01`–`03`, Axes 1–3, `CM-01`–`CM-08`, Sections 7.1/8.1/8.2 `REL-LED-04` consistent | Independently verified (0 duplicates, 0 dangling refs, 0 DDL leaks) | Remains `DRAFT` pending human approval of 24 Tier-1 structural blockers (+ 46 Tier-2/Tier-3 items) and sibling 12A.3 artifacts (unified ERD, logical data model, invariants). |
 | **Historical Revision 12A.2 Artifacts** | `.artifacts/.../12a2_a`..`12a2_g` | **Preserved Read-Only** | 7 historical markdown files (`2026-12-04`) | Metadata intact; 2026-12-11 SHA-256 baseline recorded | Superseded by 12A.3 where `D01`–`D30` / Axes 1–3 differ; permanently read-only. |
 | **V1 Design Specifications (2026-12-08)** | `.artifacts/.../smart_inventory_*_specification.artifact.md` | **Review Required (Stale vs. 12A.3)** | System Architecture (259 L), REST API (974 L), UI/UX (453 L), Deferred Issue Register (71 L) | Static cross-audit complete | Multiple critical contradictions with confirmed Revision 12A.3 decisions (`D01`, `D02`, `D03`, `D05`, `D08`, `D15`, `D22`–`D26`, `RBAC-01`–`02`). |
-| **Source Control (`.git`)** | `C:\Users\Ling\StudioProjects\smart_inventory` | **Not Initialized** | No `.git` directory present | Verified | No commit history or rollback safety net inside `smart_inventory`. |
+| **Source Control (`.git`)** | `<repo-root>` | **Not Initialized** | No `.git` directory present | Verified | No commit history or rollback safety net inside `smart_inventory`. |
 
 ---
 
@@ -54,7 +54,7 @@
 | **AUD-MED-01** | Async Post-Dispose `notifyListeners()` Risk | `lib/viewmodels/theme_viewmodel.dart` L14–16, L44–59 | `_loadThemeFromStorage()` runs asynchronously from the constructor without tracking `_isDisposed`; calling `notifyListeners()` after `dispose()` throws `FlutterError`. | **FIXED IN PHASE E** |
 | **AUD-MED-02** | `GlassCard` `customSurfaceColor` Shadowed by `gradient` | `lib/views/components/glass_card.dart` L42–51 | `BoxDecoration` sets both `gradient: LinearGradient(...)` and `color: surfaceColor`; Flutter paints `gradient` over `color`, causing `customSurfaceColor` to be ignored visually when provided. | **FIXED IN PHASE E** |
 | **AUD-MED-03** | Gradle Wrapper Warning & JDK Mismatch (`DEF-BUILD-03`, `DEF-BUILD-07`, `DEF-BUILD-08`) | `android/gradle/wrapper/gradle-wrapper.properties` L5 (`9.3.1`), `android/gradle.properties` L4/L6, local `JAVA_HOME` (JDK 27 vs. JDK 21) | Gradle `9.3.1` < warning threshold `9.5.0`; legacy opt-out flags `android.newDsl=false`, `android.builtInKotlin=false`; `$env:JAVA_HOME` mismatch. | **DEFERRED (Gradle V3)** |
-| **AUD-MED-04** | No Git Version Control in `smart_inventory` | `C:\Users\Ling\StudioProjects\smart_inventory` | No `.git` repository exists, limiting automated diffing and rollback. (Not initialized unilaterally without user approval.) | **OPEN (Advisory)** |
+| **AUD-MED-04** | No Git Version Control in `smart_inventory` | `<repo-root>` | No `.git` repository exists, limiting automated diffing and rollback. (Not initialized unilaterally without user approval.) | **OPEN (Advisory)** |
 
 ### LOW & INFORMATIONAL Findings
 

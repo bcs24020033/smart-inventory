@@ -37,11 +37,11 @@
 ## 3. Historical Revision 12A–12A.6 & Review Suite Preservation Proof
 
 - **Artifact Directory Audited:**
-  `C:\Users\Ling\AppData\Local\Google\AndroidStudio2026.2.1\projects\smart_inventory.afc947a1\.artifacts\e9d9bad0-943f-4cce-a46c-2fe64e23542b`
+  `<ide-artifact-archive>`
 - **Historical Revision Files (`12A`, `12A.2`, `12A.3`, `12A.4`, `12A.5`, `12A.6`):** `HIST_MD_COUNT = 34` (all `33` preserved historical design docs + `1` top-level artifact intact; zero writes performed).
 - **Independent Review Suite (`revision_12a6_review/`):** `REVIEW_MD_COUNT = 7` (`12a6_r1` through `12a6_r7` intact; zero writes performed).
 - **Existing Project Docs (`docs/`):** All pre-existing files (`MOBILE_APP_AUDIT_AND_ROADMAP.md`, `MOBILE_DEV_PROGRESS_REPORT.md`, `PROJECT_DISCOVERY_AND_AUDIT_REPORT.md`, `RECOVERY_ROADMAP_AND_RISK_REGISTER.md`, etc.) preserved completely untouched.
-- **Only Files Created by This Audit:** Exclusively the `9` new Markdown deliverables inside `C:\Users\Ling\StudioProjects\smart_inventory\docs\mobile_app_independent_audit\`.
+- **Only Files Created by This Audit:** Exclusively the `9` new Markdown deliverables inside `<repo-root>\docs\mobile_app_independent_audit\`.
 
 ---
 

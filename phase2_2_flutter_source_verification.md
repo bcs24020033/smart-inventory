@@ -16,7 +16,7 @@ A source-level read-only investigation was conducted directly against the Flutte
 ## 1. Source-Code Evidence (Flutter SDK Inspection)
 
 ### 1.1 AGP & Gradle Minimum Version Enforcement
-* **File:** `C:\Users\Ling\Downloads\flutter\packages\flutter_tools\gradle\src\main\kotlin\DependencyVersionChecker.kt`
+* **File:** `<FLUTTER_SDK>\packages\flutter_tools\gradle\src\main\kotlin\DependencyVersionChecker.kt`
 * **Lines 87–93:**
   ```kotlin
   internal val warnGradleVersion: Version = Version(9, 5, 0)
@@ -33,7 +33,7 @@ A source-level read-only investigation was conducted directly against the Flutte
   * Current project uses AGP `9.1.0`, which causes Flutter build tools to abort compilation. Upgrading AGP to `9.1.1` resolves this blocker.
 
 ### 1.2 Automatic Kotlin Plugin Application & Detection
-* **File:** `C:\Users\Ling\Downloads\flutter\packages\flutter_tools\gradle\src\main\kotlin\FlutterPluginUtils.kt`
+* **File:** `<FLUTTER_SDK>\packages\flutter_tools\gradle\src\main\kotlin\FlutterPluginUtils.kt`
 * **Lines 703–718 (`detectApplyingKotlinGradlePlugin`):**
   ```kotlin
   if (!isBuiltInKotlinEnabled(project, agpVersion) && !pluginState.hasKgpPlugin) {
@@ -51,7 +51,7 @@ A source-level read-only investigation was conducted directly against the Flutte
 
 ## 2. Flutter 3.50.1 Template Comparison
 
-Inspected official template files under `C:\Users\Ling\Downloads\flutter\packages\flutter_tools\templates\app\`:
+Inspected official template files under `<FLUTTER_SDK>\packages\flutter_tools\templates\app\`:
 
 | Template File | Flutter 3.50.1 Template Content | Smart Inventory File Content | Evaluation |
 | :--- | :--- | :--- | :--- |
@@ -85,7 +85,7 @@ Inspected official template files under `C:\Users\Ling\Downloads\flutter\package
 
 ## 5. Plugin Migration Check
 
-Inspected plugin build files in pub cache (`C:\Users\Ling\AppData\Local\Pub\Cache\hosted\pub.dev\`):
+Inspected plugin build files in pub cache (`<PUB_CACHE>\hosted\pub.dev\`):
 
 1. **`flutter_secure_storage-9.2.4`:** Written in Java (`.java`). Does not apply KGP. Fully compatible.
 2. **`sqlite3_flutter_libs-0.5.42`:** Native C++ binary loader. Does not apply KGP. Fully compatible.

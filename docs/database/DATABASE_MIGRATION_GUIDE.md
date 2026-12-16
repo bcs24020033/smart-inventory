@@ -1,9 +1,9 @@
 # Smart Inventory — Database Migration & Rollback Guide
 
-**Migration Runner:** [migrationRunner.js](file:///C:/Users/Ling/StudioProjects/smart_inventory/backend/src/db/migrationRunner.js)  
-**Migration CLI:** [migrateCli.js](file:///C:/Users/Ling/StudioProjects/smart_inventory/backend/src/db/migrateCli.js)  
+**Migration Runner:** [migrationRunner.js](../../backend/src/db/migrationRunner.js)  
+**Migration CLI:** [migrateCli.js](../../backend/src/db/migrateCli.js)  
 **PostgreSQL Migrations:** `backend/supabase/migrations/`  
-**SQLite Backup/Restore Script:** [pg_backup_restore.ps1](file:///C:/Users/Ling/StudioProjects/smart_inventory/backend/scripts/pg_backup_restore.ps1)
+**SQLite Backup/Restore Script:** [pg_backup_restore.ps1](../../backend/scripts/pg_backup_restore.ps1)
 
 ---
 
@@ -21,7 +21,7 @@
 
 ### 2.1 Check Current Migration Status
 ```powershell
-cd C:\Users\Ling\StudioProjects\smart_inventory\backend
+cd <repo-root>\backend
 npm run db:status
 ```
 - When `DB_DRIVER=sqlite` (default local dev), reports SQLite Gate 3 schema alignment from `schema_migrations`.
@@ -30,7 +30,7 @@ npm run db:status
 ### 2.2 Apply Pending Supabase PostgreSQL Migrations
 Use a **Direct or Supavisor Session Pooler (`:5432`)** connection string (recommended for DDL migrations rather than Transaction mode `:6543`):
 ```powershell
-cd C:\Users\Ling\StudioProjects\smart_inventory\backend
+cd <repo-root>\backend
 $env:DB_DRIVER = "postgres"
 $env:DATABASE_URL = "postgresql://postgres.<PROJECT_REF>:<URL_ENCODED_PASSWORD>@aws-0-<REGION>.pooler.supabase.com:5432/postgres?sslmode=require"
 $env:SUPABASE_DB_SSL = "require"
@@ -48,7 +48,7 @@ npm run db:status
 
 ## 3. Flutter Drift Local SQLite Migrations
 
-Drift migrations are governed by `SmartInventoryDatabase.schemaVersion` in [app_database.dart](file:///C:/Users/Ling/StudioProjects/smart_inventory/lib/data/local/app_database.dart):
+Drift migrations are governed by `SmartInventoryDatabase.schemaVersion` in [app_database.dart](../../lib/data/local/app_database.dart):
 - **Current Version:** `2` (`v1 -> v2` adds `sync_checkpoints` and `sync_queue_items.conflict_server_payload_json` while preserving 100% of existing rows).
 - **Authoring a Future Drift Migration (`v2 -> v3`):**
   1. Update table definitions in `lib/data/local/tables/smart_inventory_tables.dart`.

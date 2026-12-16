@@ -1,6 +1,6 @@
 # Smart Inventory — Final Completion Report
 
-- **Project Root:** `C:\Users\Ling\StudioProjects\smart_inventory`
+- **Project Root:** `<repo-root>`
 - **Baseline Git HEAD Before Final Completion Mission:** `d5f22682ac682af8d744e0f775ea9720a309aaef` (`master`)
 - **Date:** 2026-12-16
 - **Engineering Readiness:** **LOCAL TECHNICAL DEMONSTRATION & PILOT HANDOVER READY**

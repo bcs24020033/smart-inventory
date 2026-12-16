@@ -79,7 +79,7 @@
 | :--- | :--- | :--- |
 | **`AUD-LOW-01`** | `lib/services/*`, `lib/viewmodels/*`, `lib/features/*` | `42` `dart analyze` info notices (`29` Flutter 3.50.1 `material.dart` deprecations + `13` `prefer_initializing_formals`). Clean up `prefer_initializing_formals` and address deprecated APIs. |
 | **`AUD-LOW-02`** | `lib/features/inventory/*`, `lib/viewmodels/*` | Manual barcode text field only (no hardware scanner); no pull-to-refresh or user-friendly error formatting (raw `Exception.toString()` shown in snackbars/banners). |
-| **`AUD-LOW-03`** | `C:\Users\Ling\StudioProjects\smart_inventory` | Workspace is not initialized as a Git repository (`HAS_GIT = False`), preventing automated SCM diff tracking. |
+| **`AUD-LOW-03`** | `<repo-root>` | Workspace is not initialized as a Git repository (`HAS_GIT = False`), preventing automated SCM diff tracking. |
 
 ---
 

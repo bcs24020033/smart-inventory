@@ -11,7 +11,7 @@
 | Field | Recorded Value |
 | :--- | :--- |
 | **Project Name** | Smart Inventory (Multi-Workspace, Multi-User, Offline-First Inventory & Expiration Tracker) |
-| **Project Root** | `C:\Users\Ling\StudioProjects\smart_inventory` |
+| **Project Root** | `<repo-root>` |
 | **Hold Effective Date & Time** | `2026-12-16 11:00 (+08:00)` |
 | **Last Completed Development Phase** | **Phase 2 — Autonomous Finalization & Release Preparation** (`COMPLETED`) |
 | **Engineering Readiness at Hold** | `C. CONDITIONALLY READY — OWNER ACTION REQUIRED` |

@@ -47,7 +47,7 @@ app.*.map.json
 # Widget Preview related
 .widget_preview/
 
-# Gate 5 Security — Environment Secrets, Database Files, Backups & Signing Keys
+# Gate 5 Security — Environment Secrets, Database Files, Backups, Certificates & Signing Keys
 .env
 .env.*
 !.env.example
@@ -63,9 +63,20 @@ backend/.env.*
 *.corrupt.*
 backend/data/
 backend/backups/
+backend/uploads/
+backend/certs/
+backend/node_modules/
+web_admin/node_modules/
+web_admin/dist/
 *.dump
 *.sql.gz
 *.keystore
 *.jks
+*.cer
+*.pem
+*.key
+*.p12
 key.properties
+google-services.json
+
 

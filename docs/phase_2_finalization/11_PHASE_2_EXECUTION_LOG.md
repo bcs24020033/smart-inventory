@@ -1,7 +1,7 @@
 # 11 — Phase 2 Autonomous Execution Log
 
 - **Execution Date:** 2026-12-15
-- **Workspace:** `C:\Users\Ling\StudioProjects\smart_inventory`
+- **Workspace:** `<repo-root>`
 
 ---
 

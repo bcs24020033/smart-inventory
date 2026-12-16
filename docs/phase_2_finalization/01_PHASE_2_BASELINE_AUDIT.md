@@ -1,7 +1,7 @@
 # 01 — Phase 2 Fresh Project Baseline Audit
 
 - **Project:** Smart Inventory (Multi-Workspace, Multi-User, Offline-First Inventory & Expiration Tracker)
-- **Workspace Root:** `C:\Users\Ling\StudioProjects\smart_inventory`
+- **Workspace Root:** `<repo-root>`
 - **Audit Date:** 2026-12-15
 - **Phase:** Phase A — Fresh Project Baseline (Independent Re-Verification)
 
@@ -15,7 +15,7 @@ Before making any Phase 2 changes, engineering conducted a completely independen
 
 ## 2. Repository & Version Control State
 
-- **Git Status:** No `.git` repository exists in `C:\Users\Ling\StudioProjects\smart_inventory` (`NO_GIT_REPOSITORY`).
+- **Git Status:** No `.git` repository exists in `<repo-root>` (`NO_GIT_REPOSITORY`).
 - **Recoverable Pre-Phase-2 Snapshot:** Created prior to any Phase 2 edits covering `lib/`, `test/`, `backend/src/`, `backend/test/`, and `web_admin/src/`.
 - **Recent External Artifacts Observed:** Updated Vite build assets in `web_admin/dist/` and Vitest cache in `web_admin/node_modules/.vite/vitest/`.
 

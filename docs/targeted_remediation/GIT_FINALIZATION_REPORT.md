@@ -1,7 +1,7 @@
 # Smart Inventory — Git Finalization & Pre-Independent-Audit Verification Report
 
 - **Date:** 2026-12-16
-- **Project Root:** `C:\Users\Ling\StudioProjects\smart_inventory`
+- **Project Root:** `<repo-root>`
 - **Branch:** `master`
 - **Remediation HEAD (Commit 7 — prior to committing this report):** `359af63c4dc6575a453636befb636342fe6ef5a3` (`359af63`)
 - **Finalization Commit:** This report is committed immediately on top of `359af63` as a documentation-only commit so the repository finishes with a clean working tree (`0` source code modifications).

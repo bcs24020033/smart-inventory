@@ -1,7 +1,7 @@
 # 01 — Master Project Status
 
 **Project:** Smart Inventory (Multi-Platform Offline-First Inventory Management System)  
-**Workspace Root:** `C:\Users\Ling\StudioProjects\smart_inventory`  
+**Workspace Root:** `<repo-root>`  
 **Execution Mode:** Research-First Autonomous Full Project Development  
 **Overall Status:** **COMPLETE (WITH EXPLICIT F2.1 GOVERNANCE GATE FOR FLUTTER DRIFT F2.2)**
 

@@ -18,7 +18,7 @@
 
 ### 2.1 Backend API + Central SQLite Database
 ```powershell
-cd C:\Users\Ling\StudioProjects\smart_inventory\backend
+cd <repo-root>\backend
 copy .env.example .env
 npm ci
 npm start
@@ -30,7 +30,7 @@ Invoke-RestMethod http://127.0.0.1:4000/api/v1/health
 
 ### 2.2 React Web Admin Console
 ```powershell
-cd C:\Users\Ling\StudioProjects\smart_inventory\web_admin
+cd <repo-root>\web_admin
 copy .env.example .env
 npm ci
 npm run dev
@@ -40,7 +40,7 @@ Open `http://localhost:5173` in a browser.
 ### 2.3 Flutter Android App
 - **Android Emulator** (uses default `http://10.0.2.2:4000/api/v1`):
   ```powershell
-  cd C:\Users\Ling\StudioProjects\smart_inventory
+  cd <repo-root>
   flutter run
   ```
 - **Physical Android Device on LAN** (or production HTTPS backend):

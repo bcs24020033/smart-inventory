@@ -46,12 +46,12 @@ Smart Inventory is an **offline-first, multi-workspace, dual-client inventory ma
 ### Preparation (2 minutes before demo)
 1. Terminal 1 — Start Backend:
    ```powershell
-   cd C:\Users\Ling\StudioProjects\smart_inventory\backend
+   cd <repo-root>\backend
    npm start
    ```
 2. Terminal 2 — Start React Web Admin:
    ```powershell
-   cd C:\Users\Ling\StudioProjects\smart_inventory\web_admin
+   cd <repo-root>\web_admin
    npm run dev
    ```
 3. Launch Flutter Android Emulator or device with the built app (`flutter run`).

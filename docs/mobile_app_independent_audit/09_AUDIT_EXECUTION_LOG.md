@@ -9,9 +9,9 @@ All commands were strictly read-only (zero build writes, zero `pub get` mutation
 
 | # | Command Executed | Exit Code | Real Observed Outcome |
 | :-: | :--- | :---: | :--- |
-| 1 | `C:\Users\Ling\Downloads\flutter\bin\cache\dart-sdk\bin\dart.exe analyze` | **`0`** | **`0` errors, `0` warnings, `42` info notices** (`29` Flutter 3.50.1 `material.dart` deprecations + `13` `prefer_initializing_formals`) |
-| 2 | `$env:FLUTTER_SUPPRESS_ANALYTICS='true'; C:\Users\Ling\Downloads\flutter\bin\flutter.bat test --no-pub --no-version-check --reporter expanded` | **`0`** | **`47` tests executed, `47` passed, `0` failed, `0` skipped** across all `9` test files |
-| 3 | `$env:FLUTTER_SUPPRESS_ANALYTICS='true'; C:\Users\Ling\Downloads\flutter\bin\flutter.bat devices --no-version-check` | **`0`** | `3` desktop/web targets (`Windows`, `Chrome`, `Edge`); **`0` Android devices or booted Android emulators** |
+| 1 | `<FLUTTER_SDK>\bin\cache\dart-sdk\bin\dart.exe analyze` | **`0`** | **`0` errors, `0` warnings, `42` info notices** (`29` Flutter 3.50.1 `material.dart` deprecations + `13` `prefer_initializing_formals`) |
+| 2 | `$env:FLUTTER_SUPPRESS_ANALYTICS='true'; <FLUTTER_SDK>\bin\flutter.bat test --no-pub --no-version-check --reporter expanded` | **`0`** | **`47` tests executed, `47` passed, `0` failed, `0` skipped** across all `9` test files |
+| 3 | `$env:FLUTTER_SUPPRESS_ANALYTICS='true'; <FLUTTER_SDK>\bin\flutter.bat devices --no-version-check` | **`0`** | `3` desktop/web targets (`Windows`, `Chrome`, `Edge`); **`0` Android devices or booted Android emulators** |
 | 4 | PowerShell SHA-256 + `*.g.dart`/`*.sql` + historical artifact + Git presence check | **`0`** | `database_service.dart` SHA-256 `802D6E8A...EE66B1F` (match); `pubspec.yaml` SHA-256 `2D1A4CD8...7F6FE070` (match); `GEN_DART_COUNT=0`; `SQL_FILE_COUNT=0`; `HIST_MD_COUNT=34`; `REVIEW_MD_COUNT=7`; `HAS_GIT=False` |
 | 5 | `studio_grep` on `lib/` for `package:drift\|DriftDatabase\|extends Table\|MigrationStrategy` | **`0`** | `No matches found` |
 | 6 | `studio_grep` on `lib/` for `TextEditingController\|dispose\(\)\|Semantics\(` | **`0`** | Confirmed `21` undisposed `TextEditingController`s across `4` modal sheet files and `0` custom `Semantics(` usages |

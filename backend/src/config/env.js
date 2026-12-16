@@ -1,3 +1,4 @@
+import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -10,7 +11,47 @@ export const DEFAULT_DEV_JWT_SECRET =
 export const DEFAULT_DEV_ADMIN_JWT_SECRET =
   'smart-inventory-local-admin-dev-secret-change-in-production-2026';
 
+/**
+ * Lightweight zero-dependency `.env` file parser.
+ * Loads key=value pairs from `backend/.env` when present without overwriting
+ * variables already defined in `process.env` (and never logs secret values).
+ */
+export function loadDotEnvFile(envFilePath = path.join(backendRoot, '.env')) {
+  if (!envFilePath || !fs.existsSync(envFilePath)) {
+    return { loaded: false, path: envFilePath, keysLoaded: 0 };
+  }
+  const content = fs.readFileSync(envFilePath, 'utf8');
+  let keysLoaded = 0;
+  for (const rawLine of content.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith('#')) continue;
+    const eqIndex = line.indexOf('=');
+    if (eqIndex <= 0) continue;
+    const key = line.slice(0, eqIndex).trim();
+    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(key)) continue;
+    if (process.env[key] !== undefined && process.env[key] !== '') continue;
+    let value = line.slice(eqIndex + 1).trim();
+    if (
+      (value.startsWith('"') && value.endsWith('"')) ||
+      (value.startsWith("'") && value.endsWith("'"))
+    ) {
+      value = value.slice(1, -1);
+    }
+    process.env[key] = value;
+    keysLoaded++;
+  }
+  return { loaded: true, path: envFilePath, keysLoaded };
+}
+
 export function loadEnv(overrides = {}) {
+  const shouldLoadDotEnv =
+    overrides.loadDotEnv !== undefined
+      ? Boolean(overrides.loadDotEnv)
+      : (overrides.nodeEnv ?? process.env.NODE_ENV) !== 'test';
+  if (shouldLoadDotEnv) {
+    loadDotEnvFile(overrides.envFilePath);
+  }
+
   const nodeEnv = overrides.nodeEnv ?? process.env.NODE_ENV ?? 'development';
   const serviceRole = String(
     overrides.serviceRole ?? process.env.SERVICE_ROLE ?? 'user',
@@ -31,8 +72,10 @@ export function loadEnv(overrides = {}) {
     process.env.DATABASE_URL ??
     process.env.SUPABASE_DB_URL ??
     '';
+  const dbAdapter = overrides.dbAdapter ?? null;
   const dbDriver = String(
     overrides.dbDriver ??
+      dbAdapter?.dialect ??
       process.env.DB_DRIVER ??
       (databaseUrl ? 'postgres' : 'sqlite'),
   ).toLowerCase();
@@ -41,11 +84,17 @@ export function loadEnv(overrides = {}) {
       `CONFIG_ERROR: Unsupported DB_DRIVER "${dbDriver}". Expected sqlite or postgres.`,
     );
   }
+  const autoMigrate =
+    overrides.autoMigrate !== undefined
+      ? Boolean(overrides.autoMigrate)
+      : process.env.AUTO_MIGRATE === 'true';
   const supabaseDbSsl = String(
     overrides.supabaseDbSsl ??
       process.env.SUPABASE_DB_SSL ??
       (nodeEnv === 'production' ? 'require' : 'require'),
   ).toLowerCase();
+  const supabaseCaCertPath =
+    overrides.supabaseCaCertPath ?? process.env.SUPABASE_CA_CERT_PATH ?? '';
   const pgPoolMax = Number(
     overrides.pgPoolMax ?? process.env.PG_POOL_MAX ?? 10,
   );
@@ -171,8 +220,11 @@ export function loadEnv(overrides = {}) {
     adminPort,
     host,
     dbDriver,
+    dbAdapter,
+    autoMigrate,
     databaseUrl,
     supabaseDbSsl,
+    supabaseCaCertPath,
     pgPoolMax,
     pgStatementTimeoutMs,
     dbPath,

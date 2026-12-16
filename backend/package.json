@@ -13,6 +13,7 @@
     "dev:admin": "node --watch src/adminServer.js",
     "db:migrate": "node src/db/migrateCli.js migrate",
     "db:status": "node src/db/migrateCli.js status",
+    "verify:supabase": "node scripts/verify_supabase_cloud.mjs",
     "test": "node --test test/*.test.js"
   },
   "dependencies": {

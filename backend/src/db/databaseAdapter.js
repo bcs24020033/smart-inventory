@@ -1,17 +1,63 @@
-import {
-  cloneRow,
-  cloneRows,
-  openDatabase,
-  withTransaction,
-} from './connection.js';
+import { cloneRow, cloneRows, openDatabase } from './connection.js';
 import {
   createSupabasePool,
   mapPostgresError,
   translatePlaceholdersToPg,
 } from './postgresConnection.js';
 
+// PostgreSQL OIDs for numeric types (INT8=20, INT2=21, INT4=23, FLOAT4=700, FLOAT8=701, NUMERIC=1700).
+// Using column OIDs rather than column-name regexes guarantees TEXT columns (like schema_migrations.version='001'
+// or numeric barcodes) are NEVER coerced into numbers, while BIGINT/COUNT/SUM results become JS Numbers.
+const PG_NUMERIC_OIDS = new Set([20, 21, 23, 700, 701, 1700]);
+
+function normalizePgRow(row, fields = null) {
+  if (!row || typeof row !== 'object') return null;
+  let numericCols = null;
+  if (Array.isArray(fields) && fields.length > 0) {
+    numericCols = new Set();
+    for (const f of fields) {
+      if (f && PG_NUMERIC_OIDS.has(Number(f.dataTypeID))) {
+        numericCols.add(f.name);
+      }
+    }
+  }
+  const out = {};
+  for (const [k, v] of Object.entries(row)) {
+    if (v instanceof Date) {
+      out[k] = v.toISOString();
+    } else if (typeof v === 'bigint') {
+      out[k] = Number(v);
+    } else if (
+      typeof v === 'string' &&
+      numericCols !== null &&
+      numericCols.has(k) &&
+      /^-?\d+(\.\d+)?$/.test(v)
+    ) {
+      const n = Number(v);
+      out[k] = Number.isFinite(n) && (v.includes('.') || Number.isSafeInteger(n)) ? n : v;
+    } else {
+      out[k] = v;
+    }
+  }
+  return out;
+}
+
+function translateSqlForPostgres(sql) {
+  let normalized = sql;
+  if (/^\s*INSERT\s+OR\s+IGNORE\s+INTO\b/i.test(normalized)) {
+    normalized = normalized.replace(
+      /^\s*INSERT\s+OR\s+IGNORE\s+INTO\b/i,
+      'INSERT INTO',
+    );
+    if (!/\bON\s+CONFLICT\b/i.test(normalized)) {
+      normalized = `${normalized.replace(/;\s*$/, '')} ON CONFLICT DO NOTHING`;
+    }
+  }
+  return translatePlaceholdersToPg(normalized);
+}
+
 /**
- * Unified Dual-Driver Async Database Adapter (Gate 3 & Phase 5).
+ * Unified Dual-Driver Async Database Adapter (Gate 3 & Phase 3).
  * Supports:
  * 1. Supabase PostgreSQL (`pg.Pool`) — Primary cloud business database
  * 2. Embedded PostgreSQL 17 (`PGlite`) — Deterministic real-PG local verification
@@ -21,6 +67,17 @@ export class SqliteDatabaseAdapter {
   constructor(sqliteDb) {
     this.dialect = 'sqlite';
     this.raw = sqliteDb;
+    this._txDepth = 0;
+    this._txTail = Promise.resolve();
+  }
+
+  /** Legacy direct handle delegation for SQLite-specific trigger/pragma tests. */
+  prepare(sql) {
+    return this.raw.prepare(sql);
+  }
+
+  exec(sql) {
+    return this.raw.exec(sql);
   }
 
   async queryOne(sql, params = []) {
@@ -43,7 +100,53 @@ export class SqliteDatabaseAdapter {
   }
 
   async transaction(fn) {
-    return withTransaction(this.raw, () => fn(this));
+    // Nested transaction inside an already active SQLite transaction -> SAVEPOINT
+    if (this._txDepth > 0) {
+      const sp = `sp_${++this._txDepth}`;
+      this.raw.exec(`SAVEPOINT ${sp}`);
+      try {
+        const res = await fn(this);
+        this.raw.exec(`RELEASE SAVEPOINT ${sp}`);
+        return res;
+      } catch (err) {
+        try {
+          this.raw.exec(`ROLLBACK TO SAVEPOINT ${sp}`);
+          this.raw.exec(`RELEASE SAVEPOINT ${sp}`);
+        } catch {
+          // ignore savepoint rollback error
+        }
+        throw err;
+      } finally {
+        this._txDepth--;
+      }
+    }
+
+    // Serialize top-level async transactions cleanly on single SQLite connection
+    const runTx = async () => {
+      this._txDepth = 1;
+      this.raw.exec('BEGIN IMMEDIATE');
+      try {
+        const res = await fn(this);
+        this.raw.exec('COMMIT');
+        return res;
+      } catch (err) {
+        try {
+          this.raw.exec('ROLLBACK');
+        } catch {
+          // ignore rollback error
+        }
+        throw err;
+      } finally {
+        this._txDepth = 0;
+      }
+    };
+
+    const next = this._txTail.then(runTx, runTx);
+    this._txTail = next.then(
+      () => {},
+      () => {},
+    );
+    return next;
   }
 
   async withWorkspaceContext(_ctx, fn) {
@@ -68,14 +171,16 @@ export class PostgresDatabaseAdapter {
   /**
    * @param {object} pgExecutor Either a `pg.Pool` / `pg.Client` or a `PGlite` instance.
    */
-  constructor(pgExecutor, { isPglite = false } = {}) {
+  constructor(pgExecutor, { isPglite = false, inTx = false, txDepth = 0 } = {}) {
     this.dialect = 'postgres';
     this.raw = pgExecutor;
     this.isPglite = isPglite;
+    this._inTx = inTx;
+    this._txDepth = txDepth;
   }
 
   async _runQuery(executor, sql, params = []) {
-    const pgSql = translatePlaceholdersToPg(sql);
+    const pgSql = translateSqlForPostgres(sql);
     try {
       return await executor.query(pgSql, params);
     } catch (err) {
@@ -85,12 +190,14 @@ export class PostgresDatabaseAdapter {
 
   async queryOne(sql, params = []) {
     const res = await this._runQuery(this.raw, sql, params);
-    return res.rows?.[0] ? { ...res.rows[0] } : null;
+    return res.rows?.[0] ? normalizePgRow(res.rows[0], res.fields) : null;
   }
 
   async queryAll(sql, params = []) {
     const res = await this._runQuery(this.raw, sql, params);
-    return Array.isArray(res.rows) ? res.rows.map((r) => ({ ...r })) : [];
+    return Array.isArray(res.rows)
+      ? res.rows.map((row) => normalizePgRow(row, res.fields))
+      : [];
   }
 
   async execute(sql, params = []) {
@@ -111,10 +218,39 @@ export class PostgresDatabaseAdapter {
   }
 
   async transaction(fn) {
+    // Nested transaction on an already-acquired transaction client -> SAVEPOINT
+    if (this._inTx) {
+      const nextDepth = this._txDepth + 1;
+      const sp = `sp_${nextDepth}`;
+      await this.raw.query(`SAVEPOINT ${sp}`);
+      try {
+        const nested = new PostgresDatabaseAdapter(this.raw, {
+          isPglite: this.isPglite,
+          inTx: true,
+          txDepth: nextDepth,
+        });
+        const res = await fn(nested);
+        await this.raw.query(`RELEASE SAVEPOINT ${sp}`);
+        return res;
+      } catch (err) {
+        try {
+          await this.raw.query(`ROLLBACK TO SAVEPOINT ${sp}`);
+          await this.raw.query(`RELEASE SAVEPOINT ${sp}`);
+        } catch {
+          // ignore savepoint rollback error
+        }
+        throw mapPostgresError(err);
+      }
+    }
+
     if (this.isPglite && typeof this.raw.transaction === 'function') {
       try {
         return await this.raw.transaction(async (tx) => {
-          const scoped = new PostgresDatabaseAdapter(tx, { isPglite: true });
+          const scoped = new PostgresDatabaseAdapter(tx, {
+            isPglite: true,
+            inTx: true,
+            txDepth: 1,
+          });
           return await fn(scoped);
         });
       } catch (err) {
@@ -127,7 +263,11 @@ export class PostgresDatabaseAdapter {
     const shouldRelease = typeof this.raw.connect === 'function';
     try {
       await client.query('BEGIN');
-      const scoped = new PostgresDatabaseAdapter(client, { isPglite: false });
+      const scoped = new PostgresDatabaseAdapter(client, {
+        isPglite: false,
+        inTx: true,
+        txDepth: 1,
+      });
       const result = await fn(scoped);
       await client.query('COMMIT');
       return result;
@@ -192,10 +332,14 @@ export class PostgresDatabaseAdapter {
 }
 
 export function createDatabaseAdapter(env) {
+  if (env.dbAdapter) {
+    return env.dbAdapter;
+  }
   if (env.dbDriver === 'postgres') {
     const pool = createSupabasePool({
       databaseUrl: env.databaseUrl,
       sslMode: env.supabaseDbSsl,
+      caCertPath: env.supabaseCaCertPath,
       poolMax: env.pgPoolMax,
       statementTimeoutMs: env.pgStatementTimeoutMs,
       applicationName: `smart-inventory-${env.serviceRole || 'backend'}`,

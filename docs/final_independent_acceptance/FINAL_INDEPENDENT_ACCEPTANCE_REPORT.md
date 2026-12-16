@@ -3,7 +3,7 @@
 **Audit Date/Time:** `2026-12-16 12:14–12:25 +08:00`  
 **Audit Scope:** Full-Stack Independent Verification (Backend API, React Web Admin, Flutter Mobile, SQLite & Offline Sync, Security/RBAC, Governance Gates, Builds, Live Emulator Runtime, and Claim Verification)  
 **Audit Mode:** Strictly Read-Only (zero source, test, config, schema, dependency, Git history, or prior documentation modifications)  
-**Project Root:** `C:\Users\Ling\StudioProjects\smart_inventory`  
+**Project Root:** `<repo-root>`  
 **Git Branch / HEAD:** `master` @ `74ed22bd697e4a723507c10784daeb5af4b47a3b` (`74ed22b`)  
 **Hold Baseline Tag:** `hold-baseline-20261216` (`16a735d756c1c6220b3045bb8227807b686d59b8`)  
 

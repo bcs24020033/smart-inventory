@@ -31,7 +31,7 @@ erDiagram
     workspaces ||--o{ stock_transfers : "moves stock"
     workspaces ||--o{ audit_logs : "audits actions"
     workspaces ||--o{ notifications : "emits alerts"
-    workspaces ||--o{ sync_idempotency_records : "deduplicates sync"
+    workspaces ||--o{ sync_idempotency_keys : "deduplicates sync"
     workspaces ||--o{ sync_cursors : "tracks incremental pull"
     workspaces ||--o{ uploaded_files : "stores media refs"
 
@@ -97,7 +97,7 @@ erDiagram
 | 21 | `audit_logs` | Workspace | Yes | Yes | Yes (`AuditLogsTable`) | Immutable security & business audit log |
 | 22 | `notifications` | Workspace | Yes | Yes | Yes (`NotificationsTable`) | Low-stock, expiry, disposal & transfer alerts (D03) |
 | 23 | `notification_reads` | User/Notif | Yes | Yes | Embedded `isRead` per local user | Per-user read receipts for workspace notifications |
-| 24 | `sync_idempotency_records` | Workspace | Yes | Yes | N/A (Server-side guard) | IETF `Idempotency-Key` + SHA-256 payload hash replay cache (D24) |
+| 24 | `sync_idempotency_keys` | Workspace | Yes | Yes | N/A (Server-side guard) | IETF `Idempotency-Key` + SHA-256 payload hash replay cache (D24) |
 | 25 | `sync_cursors` | Workspace/User | Yes | Yes | `sync_checkpoints` (`SyncCheckpointsTable`) | Per-device incremental sync cursor (`last_cursor`, `server_sequence`) |
 | 26 | `uploaded_files` | Workspace | Yes | Yes | Local cache / signed URL ref | Validated product image metadata & storage references |
 | — | `sync_queue_items` | Local Mobile | N/A | N/A | Yes (`SyncQueueItemsTable`) | Durable FIFO offline mutation queue + `conflict_server_payload_json` |
@@ -111,11 +111,11 @@ erDiagram
    - `idx_inv_bal_batched`: `UNIQUE (workspace_id, location_id, product_id, physical_batch_id) WHERE physical_batch_id IS NOT NULL`
    - `idx_inv_bal_non_batched`: `UNIQUE (workspace_id, location_id, product_id) WHERE physical_batch_id IS NULL`
 2. **Group B (`product_packaging_configurations`, OPEN-UOM-06):**
-   - `idx_packaging_active`: `UNIQUE (workspace_id, product_id, packaging_unit_id) WHERE is_active = TRUE` (PG) / `WHERE is_active = 1` (SQLite)
+   - `idx_packaging_active`: `UNIQUE (workspace_id, product_id, packaging_unit_id) WHERE is_active = 1`
 3. **Group C (`workspace_memberships`, OPEN-WS-03):**
    - `idx_ws_memberships_active`: `UNIQUE (workspace_id, user_id) WHERE status = 'ACTIVE'`
 4. **Non-Empty Barcode Uniqueness (`products`, OPEN-PC-03):**
-   - `idx_products_barcode_ws`: `UNIQUE (workspace_id, primary_barcode) WHERE primary_barcode IS NOT NULL AND primary_barcode <> ''`
+   - `idx_products_barcode_ws`: `UNIQUE (workspace_id, barcode) WHERE barcode IS NOT NULL AND barcode <> ''` (Cloud PG & Backend SQLite; Drift local table maps to `primary_barcode`)
 5. **Append-Only Immutability Triggers:**
    - `stock_transactions`: blocks `UPDATE` when `OLD.status = 'POSTED'` and blocks all `DELETE`.
    - `audit_logs`: blocks all `UPDATE` and `DELETE`.

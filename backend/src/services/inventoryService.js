@@ -7,91 +7,70 @@ import {
 import { CONFIRMED_POLICY, PROVISIONAL_TIER2_POLICY } from '../config/policy.js';
 import { generateId } from '../security/crypto.js';
 import { recordAudit, createNotification } from '../security/rbac.js';
-import { cloneRow, cloneRows } from '../db/connection.js';
 
-export function sweepExpiredReservations(db, workspaceId) {
+export async function sweepExpiredReservations(db, workspaceId) {
   const now = new Date().toISOString();
-  const expired = cloneRows(
-    db
-      .prepare(`
+  const expired = (await db.queryAll(`
         SELECT * FROM inventory_reservations
         WHERE workspace_id = ? AND status = 'ACTIVE' AND expires_at <= ?
-      `)
-      .all(workspaceId, now),
-  );
+      `, [workspaceId, now]));
   for (const res of expired) {
-    db.prepare(`UPDATE inventory_reservations SET status = 'EXPIRED', updated_at = ? WHERE id = ?`).run(now, res.id);
-    db.prepare(`
+    (await db.execute(`UPDATE inventory_reservations SET status = 'EXPIRED', updated_at = ? WHERE id = ?`, [now, res.id]));
+    (await db.execute(`
       UPDATE inventory_balances
       SET reserved_quantity_scaled = MAX(0, reserved_quantity_scaled - ?),
           version = version + 1, updated_at = ?
       WHERE id = ?
-    `).run(res.quantity_scaled, now, res.balance_id);
+    `, [res.quantity_scaled, now, res.balance_id]));
   }
   return expired.length;
 }
 
-export function findBalance(db, workspaceId, locationId, productId, batchId) {
+export async function findBalance(db, workspaceId, locationId, productId, batchId) {
   if (batchId) {
-    return cloneRow(
-      db
-        .prepare(`
+    return (await db.queryOne(`
           SELECT * FROM inventory_balances
           WHERE workspace_id = ? AND location_id = ? AND product_id = ? AND physical_batch_id = ?
-        `)
-        .get(workspaceId, locationId, productId, batchId),
-    );
+        `, [workspaceId, locationId, productId, batchId]));
   }
-  return cloneRow(
-    db
-      .prepare(`
+  return (await db.queryOne(`
         SELECT * FROM inventory_balances
         WHERE workspace_id = ? AND location_id = ? AND product_id = ? AND physical_batch_id IS NULL
-      `)
-      .get(workspaceId, locationId, productId),
-  );
+      `, [workspaceId, locationId, productId]));
 }
 
-export function getOrCreateBalance(db, workspaceId, locationId, productId, batchId) {
-  const existing = findBalance(db, workspaceId, locationId, productId, batchId);
+export async function getOrCreateBalance(db, workspaceId, locationId, productId, batchId) {
+  const existing = await findBalance(db, workspaceId, locationId, productId, batchId);
   if (existing) return existing;
   const id = generateId('bal');
   const now = new Date().toISOString();
-  db.prepare(`
+  (await db.execute(`
     INSERT INTO inventory_balances (
       id, workspace_id, location_id, product_id, physical_batch_id,
       on_hand_quantity_scaled, reserved_quantity_scaled, version, updated_at
     ) VALUES (?, ?, ?, ?, ?, 0, 0, 1, ?)
-  `).run(id, workspaceId, locationId, productId, batchId || null, now);
-  return cloneRow(db.prepare('SELECT * FROM inventory_balances WHERE id = ?').get(id));
+  `, [id, workspaceId, locationId, productId, batchId || null, now]));
+  return (await db.queryOne('SELECT * FROM inventory_balances WHERE id = ?', [id]));
 }
 
-function resolveBaseQuantityScaled(db, workspaceId, product, inputQuantityScaled, unitId, packagingConfigId) {
-  const baseUnit = cloneRow(db.prepare('SELECT * FROM units_of_measure WHERE id = ?').get(product.base_unit_id));
+async function resolveBaseQuantityScaled(db, workspaceId, product, inputQuantityScaled, unitId, packagingConfigId) {
+  const baseUnit = (await db.queryOne('SELECT * FROM units_of_measure WHERE id = ?', [product.base_unit_id]));
   const usedUnitId = unitId || product.base_unit_id;
   if (usedUnitId === product.base_unit_id && !packagingConfigId) {
     return { baseQtyScaled: inputQuantityScaled, usedUnitId, usedPkgId: null };
   }
-  const usedUnit = cloneRow(db.prepare('SELECT * FROM units_of_measure WHERE id = ?').get(usedUnitId));
+  const usedUnit = (await db.queryOne('SELECT * FROM units_of_measure WHERE id = ?', [usedUnitId]));
   if (!usedUnit) {
     throw new DomainError(404, 'UNIT_NOT_FOUND', 'Unit of measure not found.');
   }
 
   if (usedUnit.dimension === 'PACKAGING' || packagingConfigId) {
     const pkg = packagingConfigId
-      ? cloneRow(
-          db
-            .prepare(`SELECT * FROM product_packaging_configurations WHERE id = ? AND workspace_id = ? AND product_id = ?`)
-            .get(packagingConfigId, workspaceId, product.id),
-        )
-      : cloneRow(
-          db
-            .prepare(`
+      ? (await db.queryOne(`SELECT * FROM product_packaging_configurations WHERE id = ? AND workspace_id = ? AND product_id = ?`, [packagingConfigId, workspaceId, product.id]))
+      : (await db.queryOne(`
               SELECT * FROM product_packaging_configurations
               WHERE workspace_id = ? AND product_id = ? AND packaging_unit_id = ? AND is_active = 1
-            `)
-            .get(workspaceId, product.id, usedUnitId),
-        );
+            `, [workspaceId, product.id, usedUnitId]));
     if (!pkg) {
       throw new DomainError(422, 'PACKAGING_CONFIG_REQUIRED', 'No active packaging configuration found for this product and unit (D11/D12).');
     }
@@ -106,11 +85,7 @@ function resolveBaseQuantityScaled(db, workspaceId, product, inputQuantityScaled
   }
 
   // Physical UnitConversion (D12-D16)
-  const conv = cloneRow(
-    db
-      .prepare('SELECT * FROM unit_conversions WHERE source_unit_id = ? AND target_unit_id = ?')
-      .get(usedUnit.id, baseUnit.id),
-  );
+  const conv = (await db.queryOne('SELECT * FROM unit_conversions WHERE source_unit_id = ? AND target_unit_id = ?', [usedUnit.id, baseUnit.id]));
   if (!conv) {
     throw new DomainError(
       422,
@@ -128,19 +103,15 @@ function resolveBaseQuantityScaled(db, workspaceId, product, inputQuantityScaled
   return { baseQtyScaled, usedUnitId: usedUnit.id, usedPkgId: null };
 }
 
-function validateProductBatchAndLocation(db, workspaceId, productId, locationId, physicalBatchId) {
-  const product = cloneRow(
-    db.prepare('SELECT * FROM products WHERE id = ? AND workspace_id = ?').get(productId, workspaceId),
-  );
+async function validateProductBatchAndLocation(db, workspaceId, productId, locationId, physicalBatchId) {
+  const product = (await db.queryOne('SELECT * FROM products WHERE id = ? AND workspace_id = ?', [productId, workspaceId]));
   if (!product) {
     throw new DomainError(404, 'PRODUCT_NOT_FOUND', 'Product not found in this workspace.');
   }
   if (product.status === 'ARCHIVED') {
     throw new DomainError(422, 'PRODUCT_ARCHIVED', 'Cannot post inventory operations for an archived product.');
   }
-  const location = cloneRow(
-    db.prepare('SELECT * FROM storage_locations WHERE id = ? AND workspace_id = ?').get(locationId, workspaceId),
-  );
+  const location = (await db.queryOne('SELECT * FROM storage_locations WHERE id = ? AND workspace_id = ?', [locationId, workspaceId]));
   if (!location) {
     throw new DomainError(404, 'LOCATION_NOT_FOUND', 'Storage location not found in this workspace.');
   }
@@ -150,11 +121,7 @@ function validateProductBatchAndLocation(db, workspaceId, productId, locationId,
     if (!physicalBatchId) {
       throw new DomainError(422, 'BATCH_REQUIRED', 'Batch-tracked product requires physicalBatchId (Group A).');
     }
-    batch = cloneRow(
-      db
-        .prepare('SELECT * FROM physical_batches WHERE id = ? AND workspace_id = ? AND product_id = ?')
-        .get(physicalBatchId, workspaceId, product.id),
-    );
+    batch = (await db.queryOne('SELECT * FROM physical_batches WHERE id = ? AND workspace_id = ? AND product_id = ?', [physicalBatchId, workspaceId, product.id]));
     if (!batch) {
       throw new DomainError(404, 'BATCH_NOT_FOUND', 'Physical batch does not belong to this product/workspace.');
     }
@@ -164,9 +131,9 @@ function validateProductBatchAndLocation(db, workspaceId, productId, locationId,
   return { product, location, batch };
 }
 
-function checkLowStockAlert(db, workspaceId, product, location, newOnHandScaled) {
+async function checkLowStockAlert(db, workspaceId, product, location, newOnHandScaled) {
   if (newOnHandScaled <= product.low_stock_threshold_scaled) {
-    createNotification(db, {
+    await createNotification(db, {
       workspaceId,
       type: 'LOW_STOCK',
       severity: newOnHandScaled === 0 ? 'CRITICAL' : 'WARNING',
@@ -178,8 +145,8 @@ function checkLowStockAlert(db, workspaceId, product, location, newOnHandScaled)
   }
 }
 
-export function postStockMovement(db, ctx, payload) {
-  sweepExpiredReservations(db, ctx.workspace.id);
+export async function postStockMovement(db, ctx, payload) {
+  await sweepExpiredReservations(db, ctx.workspace.id);
 
   const txType = String(payload.transactionType || '').toUpperCase();
   if (!['STOCK_IN', 'STOCK_OUT', 'ADJUSTMENT', 'DISPOSAL'].includes(txType)) {
@@ -194,7 +161,7 @@ export function postStockMovement(db, ctx, payload) {
     throw new DomainError(422, 'INVALID_QUANTITY', `${txType} quantity must be positive.`);
   }
 
-  const { product, location, batch } = validateProductBatchAndLocation(
+  const { product, location, batch } = await validateProductBatchAndLocation(
     db,
     ctx.workspace.id,
     payload.productId,
@@ -203,7 +170,7 @@ export function postStockMovement(db, ctx, payload) {
   );
 
   const absRaw = Math.abs(rawQtyScaled);
-  const { baseQtyScaled, usedUnitId, usedPkgId } = resolveBaseQuantityScaled(
+  const { baseQtyScaled, usedUnitId, usedPkgId } = await resolveBaseQuantityScaled(
     db,
     ctx.workspace.id,
     product,
@@ -258,7 +225,7 @@ export function postStockMovement(db, ctx, payload) {
       ? payload.id.trim()
       : generateId('tx');
 
-  const balance = getOrCreateBalance(db, ctx.workspace.id, location.id, product.id, batch?.id || null);
+  const balance = await getOrCreateBalance(db, ctx.workspace.id, location.id, product.id, batch?.id || null);
   const availableScaled = balance.on_hand_quantity_scaled - balance.reserved_quantity_scaled;
 
   if (deltaScaled < 0 && Math.abs(deltaScaled) > availableScaled) {
@@ -272,17 +239,17 @@ export function postStockMovement(db, ctx, payload) {
   let updatedBalance = balance;
   if (status === 'POSTED') {
     const newOnHand = balance.on_hand_quantity_scaled + deltaScaled;
-    db.prepare(`
+    (await db.execute(`
       UPDATE inventory_balances
       SET on_hand_quantity_scaled = ?, version = version + 1, updated_at = ?
       WHERE id = ?
-    `).run(newOnHand, now, balance.id);
-    updatedBalance = cloneRow(db.prepare('SELECT * FROM inventory_balances WHERE id = ?').get(balance.id));
+    `, [newOnHand, now, balance.id]));
+    updatedBalance = (await db.queryOne('SELECT * FROM inventory_balances WHERE id = ?', [balance.id]));
     if (deltaScaled < 0) {
-      checkLowStockAlert(db, ctx.workspace.id, product, location, newOnHand);
+      await checkLowStockAlert(db, ctx.workspace.id, product, location, newOnHand);
     }
   } else {
-    createNotification(db, {
+    await createNotification(db, {
       workspaceId: ctx.workspace.id,
       type: 'APPROVAL_REQUIRED',
       severity: 'CRITICAL',
@@ -293,14 +260,13 @@ export function postStockMovement(db, ctx, payload) {
     });
   }
 
-  db.prepare(`
+  (await db.execute(`
     INSERT INTO stock_transactions (
       id, workspace_id, transaction_type, status, location_id, product_id, physical_batch_id,
       quantity_delta_scaled, original_quantity_scaled, unit_id, packaging_config_id,
       reason_code, notes, reference_id, created_by_user_id, approved_by_user_id, created_at, posted_at
     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-  `).run(
-    txId,
+  `, [txId,
     ctx.workspace.id,
     txType,
     status,
@@ -317,10 +283,9 @@ export function postStockMovement(db, ctx, payload) {
     ctx.user.id,
     status === 'POSTED' && txType === 'DISPOSAL' ? ctx.user.id : null,
     now,
-    status === 'POSTED' ? now : null,
-  );
+    status === 'POSTED' ? now : null,]));
 
-  recordAudit(db, {
+  await recordAudit(db, {
     workspaceId: ctx.workspace.id,
     actorUserId: ctx.user.id,
     actorRole: ctx.role,
@@ -331,18 +296,14 @@ export function postStockMovement(db, ctx, payload) {
   });
 
   return {
-    transaction: cloneRow(db.prepare('SELECT * FROM stock_transactions WHERE id = ?').get(txId)),
+    transaction: (await db.queryOne('SELECT * FROM stock_transactions WHERE id = ?', [txId])),
     balance: updatedBalance,
   };
 }
 
-export function approveOrRejectDisposal(db, ctx, transactionId, approve, notes = '') {
-  sweepExpiredReservations(db, ctx.workspace.id);
-  const tx = cloneRow(
-    db
-      .prepare('SELECT * FROM stock_transactions WHERE id = ? AND workspace_id = ?')
-      .get(transactionId, ctx.workspace.id),
-  );
+export async function approveOrRejectDisposal(db, ctx, transactionId, approve, notes = '') {
+  await sweepExpiredReservations(db, ctx.workspace.id);
+  const tx = (await db.queryOne('SELECT * FROM stock_transactions WHERE id = ? AND workspace_id = ?', [transactionId, ctx.workspace.id]));
   if (!tx) throw new DomainError(404, 'TRANSACTION_NOT_FOUND', 'Transaction not found.');
   if (tx.transaction_type !== 'DISPOSAL' || tx.status !== 'PENDING_APPROVAL') {
     throw new DomainError(409, 'INVALID_DISPOSAL_STATE', 'Transaction is not a pending disposal approval.');
@@ -358,10 +319,10 @@ export function approveOrRejectDisposal(db, ctx, transactionId, approve, notes =
 
   const now = new Date().toISOString();
   if (!approve) {
-    db.prepare(`
+    (await db.execute(`
       UPDATE stock_transactions SET status = 'REJECTED', approved_by_user_id = ?, notes = ? WHERE id = ?
-    `).run(ctx.user.id, notes || tx.notes, tx.id);
-    recordAudit(db, {
+    `, [ctx.user.id, notes || tx.notes, tx.id]));
+    await recordAudit(db, {
       workspaceId: ctx.workspace.id,
       actorUserId: ctx.user.id,
       actorRole: ctx.role,
@@ -370,25 +331,25 @@ export function approveOrRejectDisposal(db, ctx, transactionId, approve, notes =
       entityId: tx.id,
       summary: `Rejected disposal request ${tx.id}.`,
     });
-    return { transaction: cloneRow(db.prepare('SELECT * FROM stock_transactions WHERE id = ?').get(tx.id)) };
+    return { transaction: (await db.queryOne('SELECT * FROM stock_transactions WHERE id = ?', [tx.id])) };
   }
 
-  const balance = getOrCreateBalance(db, ctx.workspace.id, tx.location_id, tx.product_id, tx.physical_batch_id);
+  const balance = await getOrCreateBalance(db, ctx.workspace.id, tx.location_id, tx.product_id, tx.physical_batch_id);
   const available = balance.on_hand_quantity_scaled - balance.reserved_quantity_scaled;
   if (tx.original_quantity_scaled > available) {
     throw new DomainError(409, 'INSUFFICIENT_AVAILABLE_STOCK', 'Available stock is now insufficient to approve disposal.');
   }
 
   const newOnHand = balance.on_hand_quantity_scaled - tx.original_quantity_scaled;
-  db.prepare(`
+  (await db.execute(`
     UPDATE inventory_balances SET on_hand_quantity_scaled = ?, version = version + 1, updated_at = ? WHERE id = ?
-  `).run(newOnHand, now, balance.id);
+  `, [newOnHand, now, balance.id]));
 
-  db.prepare(`
+  (await db.execute(`
     UPDATE stock_transactions SET status = 'POSTED', approved_by_user_id = ?, posted_at = ? WHERE id = ?
-  `).run(ctx.user.id, now, tx.id);
+  `, [ctx.user.id, now, tx.id]));
 
-  recordAudit(db, {
+  await recordAudit(db, {
     workspaceId: ctx.workspace.id,
     actorUserId: ctx.user.id,
     actorRole: ctx.role,
@@ -399,18 +360,14 @@ export function approveOrRejectDisposal(db, ctx, transactionId, approve, notes =
   });
 
   return {
-    transaction: cloneRow(db.prepare('SELECT * FROM stock_transactions WHERE id = ?').get(tx.id)),
-    balance: cloneRow(db.prepare('SELECT * FROM inventory_balances WHERE id = ?').get(balance.id)),
+    transaction: (await db.queryOne('SELECT * FROM stock_transactions WHERE id = ?', [tx.id])),
+    balance: (await db.queryOne('SELECT * FROM inventory_balances WHERE id = ?', [balance.id])),
   };
 }
 
-export function postTransactionReversal(db, ctx, { originalTransactionId, reversalQuantityScaled, reason }) {
-  sweepExpiredReservations(db, ctx.workspace.id);
-  const original = cloneRow(
-    db
-      .prepare('SELECT * FROM stock_transactions WHERE id = ? AND workspace_id = ?')
-      .get(originalTransactionId, ctx.workspace.id),
-  );
+export async function postTransactionReversal(db, ctx, { originalTransactionId, reversalQuantityScaled, reason }) {
+  await sweepExpiredReservations(db, ctx.workspace.id);
+  const original = (await db.queryOne('SELECT * FROM stock_transactions WHERE id = ? AND workspace_id = ?', [originalTransactionId, ctx.workspace.id]));
   if (!original) throw new DomainError(404, 'TRANSACTION_NOT_FOUND', 'Original transaction not found.');
   if (original.status !== 'POSTED') {
     throw new DomainError(409, 'TRANSACTION_NOT_POSTED', 'Only POSTED transactions can be reversed (D07).');
@@ -422,7 +379,7 @@ export function postTransactionReversal(db, ctx, { originalTransactionId, revers
     throw new DomainError(409, 'TRANSFER_REVERSAL_FORBIDDEN', 'Transfer ledger transactions cannot be individually reversed without coordinated transfer cancellation.');
   }
 
-  const product = cloneRow(db.prepare('SELECT * FROM products WHERE id = ?').get(original.product_id));
+  const product = (await db.queryOne('SELECT * FROM products WHERE id = ?', [original.product_id]));
   const reqQty = Number(reversalQuantityScaled);
   validateFractionalPolicy({
     scaledQuantity: reqQty,
@@ -430,9 +387,7 @@ export function postTransactionReversal(db, ctx, { originalTransactionId, revers
     maxDecimalPlaces: product.max_decimal_places,
   });
 
-  const revSum = db
-    .prepare('SELECT COALESCE(SUM(reversed_quantity_scaled), 0) AS total FROM transaction_reversals WHERE original_transaction_id = ?')
-    .get(original.id);
+  const revSum = (await db.queryOne('SELECT COALESCE(SUM(reversed_quantity_scaled), 0) AS total FROM transaction_reversals WHERE original_transaction_id = ?', [original.id]));
   validateReversal({
     originalQuantityScaled: original.original_quantity_scaled,
     alreadyReversedScaled: Number(revSum.total),
@@ -441,7 +396,7 @@ export function postTransactionReversal(db, ctx, { originalTransactionId, revers
 
   // Opposite sign of original delta
   const reversalDelta = original.quantity_delta_scaled > 0 ? -reqQty : reqQty;
-  const balance = getOrCreateBalance(db, ctx.workspace.id, original.location_id, original.product_id, original.physical_batch_id);
+  const balance = await getOrCreateBalance(db, ctx.workspace.id, original.location_id, original.product_id, original.physical_batch_id);
   if (reversalDelta < 0) {
     const available = balance.on_hand_quantity_scaled - balance.reserved_quantity_scaled;
     if (Math.abs(reversalDelta) > available) {
@@ -453,20 +408,19 @@ export function postTransactionReversal(db, ctx, { originalTransactionId, revers
   const revTxId = generateId('tx');
   const revLinkId = generateId('rev');
 
-  db.prepare(`
+  (await db.execute(`
     UPDATE inventory_balances
     SET on_hand_quantity_scaled = on_hand_quantity_scaled + ?, version = version + 1, updated_at = ?
     WHERE id = ?
-  `).run(reversalDelta, now, balance.id);
+  `, [reversalDelta, now, balance.id]));
 
-  db.prepare(`
+  (await db.execute(`
     INSERT INTO stock_transactions (
       id, workspace_id, transaction_type, status, location_id, product_id, physical_batch_id,
       quantity_delta_scaled, original_quantity_scaled, unit_id, packaging_config_id,
       reason_code, notes, reference_id, created_by_user_id, approved_by_user_id, created_at, posted_at
     ) VALUES (?, ?, 'REVERSAL', 'POSTED', ?, ?, ?, ?, ?, ?, NULL, 'REVERSAL', ?, ?, ?, ?, ?, ?)
-  `).run(
-    revTxId,
+  `, [revTxId,
     ctx.workspace.id,
     original.location_id,
     original.product_id,
@@ -479,16 +433,15 @@ export function postTransactionReversal(db, ctx, { originalTransactionId, revers
     ctx.user.id,
     ctx.user.id,
     now,
-    now,
-  );
+    now,]));
 
-  db.prepare(`
+  (await db.execute(`
     INSERT INTO transaction_reversals (
       id, workspace_id, original_transaction_id, reversal_transaction_id, reversed_quantity_scaled, reason, created_by_user_id, created_at
     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-  `).run(revLinkId, ctx.workspace.id, original.id, revTxId, reqQty, String(reason || 'Manual reversal'), ctx.user.id, now);
+  `, [revLinkId, ctx.workspace.id, original.id, revTxId, reqQty, String(reason || 'Manual reversal'), ctx.user.id, now]));
 
-  recordAudit(db, {
+  await recordAudit(db, {
     workspaceId: ctx.workspace.id,
     actorUserId: ctx.user.id,
     actorRole: ctx.role,
@@ -499,18 +452,18 @@ export function postTransactionReversal(db, ctx, { originalTransactionId, revers
   });
 
   return {
-    reversalTransaction: cloneRow(db.prepare('SELECT * FROM stock_transactions WHERE id = ?').get(revTxId)),
-    balance: cloneRow(db.prepare('SELECT * FROM inventory_balances WHERE id = ?').get(balance.id)),
+    reversalTransaction: (await db.queryOne('SELECT * FROM stock_transactions WHERE id = ?', [revTxId])),
+    balance: (await db.queryOne('SELECT * FROM inventory_balances WHERE id = ?', [balance.id])),
   };
 }
 
-export function createReservation(db, ctx, { id: clientId, productId, locationId, physicalBatchId, quantityScaled, reason }) {
-  sweepExpiredReservations(db, ctx.workspace.id);
+export async function createReservation(db, ctx, { id: clientId, productId, locationId, physicalBatchId, quantityScaled, reason }) {
+  await sweepExpiredReservations(db, ctx.workspace.id);
   const qty = Number(quantityScaled);
   if (!Number.isSafeInteger(qty) || qty <= 0) {
     throw new DomainError(422, 'INVALID_QUANTITY', 'Reservation quantity must be positive.');
   }
-  const { product, location, batch } = validateProductBatchAndLocation(
+  const { product, location, batch } = await validateProductBatchAndLocation(
     db, ctx.workspace.id, productId, locationId, physicalBatchId || null,
   );
   if (batch && batch.is_quarantined) {
@@ -522,7 +475,7 @@ export function createReservation(db, ctx, { id: clientId, productId, locationId
     maxDecimalPlaces: product.max_decimal_places,
   });
 
-  const balance = findBalance(db, ctx.workspace.id, location.id, product.id, batch?.id || null);
+  const balance = await findBalance(db, ctx.workspace.id, location.id, product.id, batch?.id || null);
   const available = balance ? balance.on_hand_quantity_scaled - balance.reserved_quantity_scaled : 0;
   if (!balance || qty > available) {
     throw new DomainError(409, 'INSUFFICIENT_AVAILABLE_STOCK', `Requested ${qty} exceeds available stock (${available}) (D06).`);
@@ -534,20 +487,20 @@ export function createReservation(db, ctx, { id: clientId, productId, locationId
     typeof clientId === 'string' && clientId.trim().length >= 4
       ? clientId.trim()
       : generateId('res');
-  db.prepare(`
+  (await db.execute(`
     UPDATE inventory_balances
     SET reserved_quantity_scaled = reserved_quantity_scaled + ?, version = version + 1, updated_at = ?
     WHERE id = ?
-  `).run(qty, now.toISOString(), balance.id);
+  `, [qty, now.toISOString(), balance.id]));
 
-  db.prepare(`
+  (await db.execute(`
     INSERT INTO inventory_reservations (
       id, workspace_id, balance_id, product_id, location_id, physical_batch_id,
       quantity_scaled, status, created_by_user_id, reason, expires_at, created_at, updated_at
     ) VALUES (?, ?, ?, ?, ?, ?, ?, 'ACTIVE', ?, ?, ?, ?, ?)
-  `).run(id, ctx.workspace.id, balance.id, product.id, location.id, batch?.id || null, qty, ctx.user.id, String(reason || ''), expiresAt, now.toISOString(), now.toISOString());
+  `, [id, ctx.workspace.id, balance.id, product.id, location.id, batch?.id || null, qty, ctx.user.id, String(reason || ''), expiresAt, now.toISOString(), now.toISOString()]));
 
-  recordAudit(db, {
+  await recordAudit(db, {
     workspaceId: ctx.workspace.id,
     actorUserId: ctx.user.id,
     actorRole: ctx.role,
@@ -558,29 +511,27 @@ export function createReservation(db, ctx, { id: clientId, productId, locationId
   });
 
   return {
-    reservation: cloneRow(db.prepare('SELECT * FROM inventory_reservations WHERE id = ?').get(id)),
-    balance: cloneRow(db.prepare('SELECT * FROM inventory_balances WHERE id = ?').get(balance.id)),
+    reservation: (await db.queryOne('SELECT * FROM inventory_reservations WHERE id = ?', [id])),
+    balance: (await db.queryOne('SELECT * FROM inventory_balances WHERE id = ?', [balance.id])),
   };
 }
 
-export function releaseReservation(db, ctx, reservationId) {
-  sweepExpiredReservations(db, ctx.workspace.id);
-  const res = cloneRow(
-    db.prepare('SELECT * FROM inventory_reservations WHERE id = ? AND workspace_id = ?').get(reservationId, ctx.workspace.id),
-  );
+export async function releaseReservation(db, ctx, reservationId) {
+  await sweepExpiredReservations(db, ctx.workspace.id);
+  const res = (await db.queryOne('SELECT * FROM inventory_reservations WHERE id = ? AND workspace_id = ?', [reservationId, ctx.workspace.id]));
   if (!res) throw new DomainError(404, 'RESERVATION_NOT_FOUND', 'Reservation not found.');
   if (res.status !== 'ACTIVE') {
     throw new DomainError(409, 'RESERVATION_NOT_ACTIVE', `Reservation is already ${res.status}.`);
   }
   const now = new Date().toISOString();
-  db.prepare(`UPDATE inventory_reservations SET status = 'RELEASED', updated_at = ? WHERE id = ?`).run(now, res.id);
-  db.prepare(`
+  (await db.execute(`UPDATE inventory_reservations SET status = 'RELEASED', updated_at = ? WHERE id = ?`, [now, res.id]));
+  (await db.execute(`
     UPDATE inventory_balances
     SET reserved_quantity_scaled = MAX(0, reserved_quantity_scaled - ?), version = version + 1, updated_at = ?
     WHERE id = ?
-  `).run(res.quantity_scaled, now, res.balance_id);
+  `, [res.quantity_scaled, now, res.balance_id]));
 
-  recordAudit(db, {
+  await recordAudit(db, {
     workspaceId: ctx.workspace.id,
     actorUserId: ctx.user.id,
     actorRole: ctx.role,
@@ -591,7 +542,7 @@ export function releaseReservation(db, ctx, reservationId) {
   });
 
   return {
-    reservation: cloneRow(db.prepare('SELECT * FROM inventory_reservations WHERE id = ?').get(res.id)),
-    balance: cloneRow(db.prepare('SELECT * FROM inventory_balances WHERE id = ?').get(res.balance_id)),
+    reservation: (await db.queryOne('SELECT * FROM inventory_reservations WHERE id = ?', [res.id])),
+    balance: (await db.queryOne('SELECT * FROM inventory_balances WHERE id = ?', [res.balance_id])),
   };
 }

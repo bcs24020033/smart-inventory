@@ -170,7 +170,7 @@ export function assertNotGuest(user) {
   }
 }
 
-export function authenticateRequest(request, db, env) {
+export async function authenticateRequest(request, db, env) {
   const authHeader = request.headers.authorization || '';
   if (!authHeader.startsWith('Bearer ')) {
     throw new DomainError(401, 'UNAUTHORIZED', 'Missing or malformed Bearer access token.');
@@ -199,20 +199,18 @@ export function authenticateRequest(request, db, env) {
       'Access token session does not belong to this backend realm.',
     );
   }
-  const user = cloneRow(
-    db
-      .prepare('SELECT id, email, display_name, is_active FROM users WHERE id = ?')
-      .get(payload.sub),
+  const user = await db.queryOne(
+    'SELECT id, email, display_name, is_active FROM users WHERE id = ?',
+    [payload.sub],
   );
   if (!user || !user.is_active) {
     throw new DomainError(401, 'USER_DISABLED', 'User account is disabled or missing.');
   }
-  // SEC-01: Verify live SQLite session binding (refresh_tokens.id) without altering schema.js.
+  // SEC-01: Verify live DB session binding (refresh_tokens.id).
   // Immediately rejects access tokens revoked via /auth/logout, /auth/change-password, or /auth/refresh rotation.
-  const sessionRow = cloneRow(
-    db
-      .prepare('SELECT id, revoked_at, expires_at FROM refresh_tokens WHERE id = ? AND user_id = ?')
-      .get(payload.sid, user.id),
+  const sessionRow = await db.queryOne(
+    'SELECT id, revoked_at, expires_at FROM refresh_tokens WHERE id = ? AND user_id = ?',
+    [payload.sid, user.id],
   );
   if (
     !sessionRow ||
@@ -232,8 +230,8 @@ export function authenticateRequest(request, db, env) {
   };
 }
 
-export function resolveWorkspaceContext(request, db, env, { requireActive = true, permission = null } = {}) {
-  const user = authenticateRequest(request, db, env);
+export async function resolveWorkspaceContext(request, db, env, { requireActive = true, permission = null } = {}) {
+  const user = await authenticateRequest(request, db, env);
   const headerWs = request.headers['x-workspace-id'] ? String(request.headers['x-workspace-id']).trim() : null;
   const paramWs = request.params?.workspaceId ? String(request.params.workspaceId).trim() : null;
   const queryWs = request.query?.workspaceId ? String(request.query.workspaceId).trim() : null;
@@ -284,23 +282,21 @@ export function resolveWorkspaceContext(request, db, env, { requireActive = true
     }
   }
 
-  const workspace = cloneRow(
-    db.prepare('SELECT * FROM workspaces WHERE id = ?').get(workspaceId),
+  const workspace = await db.queryOne(
+    'SELECT * FROM workspaces WHERE id = ?',
+    [workspaceId],
   );
   if (!workspace) {
     throw new DomainError(404, 'WORKSPACE_NOT_FOUND', 'Workspace does not exist.');
   }
 
   // Enforce LIVE database ACTIVE membership (prevents revoked users using unexpired JWTs)
-  const membership = cloneRow(
-    db
-      .prepare(
-        `SELECT m.*, cr.permissions_json AS custom_permissions_json
-         FROM workspace_memberships m
-         LEFT JOIN custom_roles cr ON cr.id = m.custom_role_id
-         WHERE m.workspace_id = ? AND m.user_id = ? AND m.status = 'ACTIVE'`,
-      )
-      .get(workspaceId, user.id),
+  const membership = await db.queryOne(
+    `SELECT m.*, cr.permissions_json AS custom_permissions_json
+     FROM workspace_memberships m
+     LEFT JOIN custom_roles cr ON cr.id = m.custom_role_id
+     WHERE m.workspace_id = ? AND m.user_id = ? AND m.status = 'ACTIVE'`,
+    [workspaceId, user.id],
   );
   if (!membership) {
     throw new DomainError(403, 'MEMBERSHIP_REQUIRED', 'User is not an active member of this workspace.');
@@ -340,31 +336,33 @@ export function resolveWorkspaceContext(request, db, env, { requireActive = true
   };
 }
 
-export function recordAudit(db, { workspaceId, actorUserId, actorRole, action, entityType, entityId, summary, metadata = {} }) {
+export async function recordAudit(db, { workspaceId, actorUserId, actorRole, action, entityType, entityId, summary, metadata = {} }) {
   const id = generateId('aud');
-  db.prepare(`
-    INSERT INTO audit_logs (id, workspace_id, actor_user_id, actor_role, action, entity_type, entity_id, summary, metadata_json, created_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-  `).run(
-    id,
-    workspaceId,
-    actorUserId,
-    actorRole,
-    action,
-    entityType,
-    entityId,
-    summary,
-    JSON.stringify(metadata),
-    new Date().toISOString(),
+  await db.execute(
+    `INSERT INTO audit_logs (id, workspace_id, actor_user_id, actor_role, action, entity_type, entity_id, summary, metadata_json, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [
+      id,
+      workspaceId,
+      actorUserId,
+      actorRole,
+      action,
+      entityType,
+      entityId,
+      summary,
+      JSON.stringify(metadata),
+      new Date().toISOString(),
+    ],
   );
   return id;
 }
 
-export function createNotification(db, { workspaceId, type, severity = 'INFO', title, body, entityType = null, entityId = null }) {
+export async function createNotification(db, { workspaceId, type, severity = 'INFO', title, body, entityType = null, entityId = null }) {
   const id = generateId('notif');
-  db.prepare(`
-    INSERT INTO notifications (id, workspace_id, type, severity, title, body, entity_type, entity_id, created_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-  `).run(id, workspaceId, type, severity, title, body, entityType, entityId, new Date().toISOString());
+  await db.execute(
+    `INSERT INTO notifications (id, workspace_id, type, severity, title, body, entity_type, entity_id, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [id, workspaceId, type, severity, title, body, entityType, entityId, new Date().toISOString()],
+  );
   return id;
 }

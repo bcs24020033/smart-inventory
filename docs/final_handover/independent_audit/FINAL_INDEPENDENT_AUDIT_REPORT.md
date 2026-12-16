@@ -2,7 +2,7 @@
 
 **Audit Date:** 2026-12-16  
 **Audit Mode:** Strict Read-Only Independent Verification (Zero source modifications, zero commits, zero governance changes)  
-**Project Root:** `C:\Users\Ling\StudioProjects\smart_inventory`  
+**Project Root:** `<repo-root>`  
 **Audited Git Branch / HEAD:** `master` @ `31721a044972840c0325bad4912250c5b5619327`  
 
 ---

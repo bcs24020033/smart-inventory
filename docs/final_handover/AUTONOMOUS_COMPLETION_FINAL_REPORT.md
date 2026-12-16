@@ -1,7 +1,7 @@
 # Smart Inventory — Autonomous Project Completion Final Report
 
 **Project:** Smart Inventory — Offline-First Inventory & Expiration Tracker  
-**Workspace:** `C:\Users\Ling\StudioProjects\smart_inventory`  
+**Workspace:** `<repo-root>`  
 **Completion Date:** 2026-12-16  
 **Security Policy (`SEC-05`):** Zero raw passwords, JWT secrets, or signing keys appear in this document.
 

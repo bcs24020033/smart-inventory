@@ -16,7 +16,7 @@ This fourth read-only audit completes the source-level evidence for Flutter 3.50
 
 ## 1. Source Line References & Version Constants
 
-Extracted directly from local Flutter 3.50.1 SDK files (`C:\Users\Ling\Downloads\flutter`):
+Extracted directly from local Flutter 3.50.1 SDK files (`<FLUTTER_SDK>`):
 
 | Constant Name | Exact Value | Exact File Path | Line Number |
 | :--- | :---: | :--- | :---: |
@@ -38,7 +38,7 @@ Extracted directly from local Flutter 3.50.1 SDK files (`C:\Users\Ling\Downloads
 
 ## 2. Complete Five Android Plugin Audits
 
-Inspected package directories in pub cache (`C:\Users\Ling\AppData\Local\Pub\Cache\hosted\pub.dev\`):
+Inspected package directories in pub cache (`<PUB_CACHE>\hosted\pub.dev\`):
 
 ### 2.1 `flutter_secure_storage 9.2.4`
 * **Directory Tree:**

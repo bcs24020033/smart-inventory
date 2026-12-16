@@ -66,4 +66,4 @@ Executed inside real PostgreSQL 17 (`@electric-sql/pglite` WASM):
 ## 3. Known External Verification Gap (Honest Reporting)
 
 - **Live Remote Supabase Cloud Migration & Connection Test:** **NOT YET EXECUTED** because no hosted Supabase project URL or database password exists in this environment (`DATABASE_URL` is unset, `psql`/`supabase`/`docker` are not installed locally).
-- **Required User Action to Close This Gap:** Create a Free Supabase project following [SUPABASE_SETUP_GUIDE.md](file:///C:/Users/Ling/StudioProjects/smart_inventory/docs/database/SUPABASE_SETUP_GUIDE.md), populate `backend/.env`, and run `npm run db:migrate && npm run db:status`.
+- **Required User Action to Close This Gap:** Create a Free Supabase project following [SUPABASE_SETUP_GUIDE.md](./SUPABASE_SETUP_GUIDE.md), populate `backend/.env`, and run `npm run db:migrate && npm run db:status`.

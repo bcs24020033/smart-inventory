@@ -1,7 +1,7 @@
 # Smart Inventory — Current Project Status
 
 **As Of:** 2026-12-16  
-**Project Root:** `C:\Users\Ling\StudioProjects\smart_inventory`  
+**Project Root:** `<repo-root>`  
 **Hold Baseline Tag:** `hold-baseline-20261216` (`16a735d`)
 
 ---

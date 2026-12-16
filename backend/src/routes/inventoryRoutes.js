@@ -1,5 +1,4 @@
 import { resolveWorkspaceContext } from '../security/rbac.js';
-import { cloneRows, withTransaction } from '../db/connection.js';
 import {
   sweepExpiredReservations,
   postStockMovement,
@@ -17,11 +16,9 @@ import {
 
 export function registerInventoryRoutes(app, { db, env }) {
   app.get('/api/v1/inventory/balances', async (request, reply) => {
-    const ctx = resolveWorkspaceContext(request, db, env, { requireActive: false });
-    withTransaction(db, () => sweepExpiredReservations(db, ctx.workspace.id));
-    const balances = cloneRows(
-      db
-        .prepare(`
+    const ctx = await resolveWorkspaceContext(request, db, env, { requireActive: false });
+    await db.transaction(async (db) => await sweepExpiredReservations(db, ctx.workspace.id));
+    const balances = (await db.queryAll(`
           SELECT b.*,
                  (b.on_hand_quantity_scaled - b.reserved_quantity_scaled) AS available_quantity_scaled,
                  p.sku, p.name AS product_name, p.batch_tracking_enabled, p.low_stock_threshold_scaled,
@@ -35,14 +32,12 @@ export function registerInventoryRoutes(app, { db, env }) {
           LEFT JOIN physical_batches pb ON pb.id = b.physical_batch_id
           WHERE b.workspace_id = ?
           ORDER BY p.name ASC, l.code ASC
-        `)
-        .all(ctx.workspace.id),
-    );
+        `, [ctx.workspace.id]));
     return reply.send({ balances });
   });
 
   app.get('/api/v1/inventory/transactions', async (request, reply) => {
-    const ctx = resolveWorkspaceContext(request, db, env, { requireActive: false });
+    const ctx = await resolveWorkspaceContext(request, db, env, { requireActive: false });
     const limit = Math.min(Math.max(Number(request.query?.limit || 100), 1), 500);
     const typeFilter = String(request.query?.type || '').trim().toUpperCase();
     const statusFilter = String(request.query?.status || '').trim().toUpperCase();
@@ -65,9 +60,7 @@ export function registerInventoryRoutes(app, { db, env }) {
     }
     params.push(limit);
 
-    const transactions = cloneRows(
-      db
-        .prepare(`
+    const transactions = (await db.queryAll(`
           SELECT t.*,
                  p.sku, p.name AS product_name,
                  l.code AS location_code, l.name AS location_name,
@@ -86,41 +79,37 @@ export function registerInventoryRoutes(app, { db, env }) {
           WHERE ${clauses.join(' AND ')}
           ORDER BY t.created_at DESC
           LIMIT ?
-        `)
-        .all(...params),
-    );
+        `, params));
     return reply.send({ transactions });
   });
 
   app.post('/api/v1/inventory/movements', async (request, reply) => {
-    const ctx = resolveWorkspaceContext(request, db, env, { requireActive: true, permission: 'inventory:move' });
-    const result = withTransaction(db, () => postStockMovement(db, ctx, request.body || {}));
+    const ctx = await resolveWorkspaceContext(request, db, env, { requireActive: true, permission: 'inventory:move' });
+    const result = await db.transaction(async (db) => await postStockMovement(db, ctx, request.body || {}));
     return reply.code(201).send(result);
   });
 
   app.post('/api/v1/inventory/disposals/:transactionId/decision', async (request, reply) => {
-    const ctx = resolveWorkspaceContext(request, db, env, { requireActive: true, permission: 'disposal:approve' });
+    const ctx = await resolveWorkspaceContext(request, db, env, { requireActive: true, permission: 'disposal:approve' });
     const approve = Boolean(request.body?.approve);
     const notes = String(request.body?.notes || '');
-    const result = withTransaction(db, () =>
-      approveOrRejectDisposal(db, ctx, request.params.transactionId, approve, notes),
+    const result = await db.transaction(async (db) =>
+      await approveOrRejectDisposal(db, ctx, request.params.transactionId, approve, notes),
     );
     return reply.send(result);
   });
 
   app.post('/api/v1/inventory/reversals', async (request, reply) => {
-    const ctx = resolveWorkspaceContext(request, db, env, { requireActive: true, permission: 'reversal:post' });
-    const result = withTransaction(db, () => postTransactionReversal(db, ctx, request.body || {}));
+    const ctx = await resolveWorkspaceContext(request, db, env, { requireActive: true, permission: 'reversal:post' });
+    const result = await db.transaction(async (db) => await postTransactionReversal(db, ctx, request.body || {}));
     return reply.code(201).send(result);
   });
 
   // Reservations (D06)
   app.get('/api/v1/inventory/reservations', async (request, reply) => {
-    const ctx = resolveWorkspaceContext(request, db, env, { requireActive: false });
-    withTransaction(db, () => sweepExpiredReservations(db, ctx.workspace.id));
-    const reservations = cloneRows(
-      db
-        .prepare(`
+    const ctx = await resolveWorkspaceContext(request, db, env, { requireActive: false });
+    await db.transaction(async (db) => await sweepExpiredReservations(db, ctx.workspace.id));
+    const reservations = (await db.queryAll(`
           SELECT r.*, p.sku, p.name AS product_name, l.code AS location_code, pb.batch_number, u.display_name AS created_by_name
           FROM inventory_reservations r
           JOIN products p ON p.id = r.product_id
@@ -129,30 +118,26 @@ export function registerInventoryRoutes(app, { db, env }) {
           LEFT JOIN users u ON u.id = r.created_by_user_id
           WHERE r.workspace_id = ?
           ORDER BY r.created_at DESC
-        `)
-        .all(ctx.workspace.id),
-    );
+        `, [ctx.workspace.id]));
     return reply.send({ reservations });
   });
 
   app.post('/api/v1/inventory/reservations', async (request, reply) => {
-    const ctx = resolveWorkspaceContext(request, db, env, { requireActive: true, permission: 'inventory:reserve' });
-    const result = withTransaction(db, () => createReservation(db, ctx, request.body || {}));
+    const ctx = await resolveWorkspaceContext(request, db, env, { requireActive: true, permission: 'inventory:reserve' });
+    const result = await db.transaction(async (db) => await createReservation(db, ctx, request.body || {}));
     return reply.code(201).send(result);
   });
 
   app.post('/api/v1/inventory/reservations/:reservationId/release', async (request, reply) => {
-    const ctx = resolveWorkspaceContext(request, db, env, { requireActive: true, permission: 'inventory:reserve' });
-    const result = withTransaction(db, () => releaseReservation(db, ctx, request.params.reservationId));
+    const ctx = await resolveWorkspaceContext(request, db, env, { requireActive: true, permission: 'inventory:reserve' });
+    const result = await db.transaction(async (db) => await releaseReservation(db, ctx, request.params.reservationId));
     return reply.send(result);
   });
 
   // Multi-event Transfers (D19 / D20)
   app.get('/api/v1/transfers', async (request, reply) => {
-    const ctx = resolveWorkspaceContext(request, db, env, { requireActive: false });
-    const transfers = cloneRows(
-      db
-        .prepare(`
+    const ctx = await resolveWorkspaceContext(request, db, env, { requireActive: false });
+    const transfers = (await db.queryAll(`
           SELECT tr.*,
                  p.sku, p.name AS product_name,
                  pb.batch_number,
@@ -165,38 +150,36 @@ export function registerInventoryRoutes(app, { db, env }) {
           JOIN storage_locations dl ON dl.id = tr.destination_location_id
           WHERE tr.workspace_id = ?
           ORDER BY tr.created_at DESC
-        `)
-        .all(ctx.workspace.id),
-    );
+        `, [ctx.workspace.id]));
     return reply.send({ transfers });
   });
 
   app.post('/api/v1/transfers', async (request, reply) => {
-    const ctx = resolveWorkspaceContext(request, db, env, { requireActive: true, permission: 'transfer:manage' });
-    const result = withTransaction(db, () => createTransfer(db, ctx, request.body || {}));
+    const ctx = await resolveWorkspaceContext(request, db, env, { requireActive: true, permission: 'transfer:manage' });
+    const result = await db.transaction(async (db) => await createTransfer(db, ctx, request.body || {}));
     return reply.code(201).send(result);
   });
 
   app.post('/api/v1/transfers/:transferId/ship', async (request, reply) => {
-    const ctx = resolveWorkspaceContext(request, db, env, { requireActive: true, permission: 'transfer:manage' });
-    const result = withTransaction(db, () =>
-      shipTransfer(db, ctx, request.params.transferId, request.body?.shipQuantityScaled),
+    const ctx = await resolveWorkspaceContext(request, db, env, { requireActive: true, permission: 'transfer:manage' });
+    const result = await db.transaction(async (db) =>
+      await shipTransfer(db, ctx, request.params.transferId, request.body?.shipQuantityScaled),
     );
     return reply.send(result);
   });
 
   app.post('/api/v1/transfers/:transferId/receive', async (request, reply) => {
-    const ctx = resolveWorkspaceContext(request, db, env, { requireActive: true, permission: 'transfer:manage' });
-    const result = withTransaction(db, () =>
-      receiveTransfer(db, ctx, request.params.transferId, request.body || {}),
+    const ctx = await resolveWorkspaceContext(request, db, env, { requireActive: true, permission: 'transfer:manage' });
+    const result = await db.transaction(async (db) =>
+      await receiveTransfer(db, ctx, request.params.transferId, request.body || {}),
     );
     return reply.send(result);
   });
 
   app.post('/api/v1/transfers/:transferId/approve-variance', async (request, reply) => {
-    const ctx = resolveWorkspaceContext(request, db, env, { requireActive: true, permission: 'transfer:variance_approve' });
-    const result = withTransaction(db, () =>
-      approveTransferVariance(db, ctx, request.params.transferId, String(request.body?.notes || '')),
+    const ctx = await resolveWorkspaceContext(request, db, env, { requireActive: true, permission: 'transfer:variance_approve' });
+    const result = await db.transaction(async (db) =>
+      await approveTransferVariance(db, ctx, request.params.transferId, String(request.body?.notes || '')),
     );
     return reply.send(result);
   });

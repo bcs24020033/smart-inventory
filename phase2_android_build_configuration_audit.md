@@ -23,11 +23,11 @@ A read-only build toolchain audit of the **Smart Inventory** Flutter application
 | Component | Current Configured Version | Location / Source | Flutter 3.50.1 Compatibility Status |
 | :--- | :--- | :--- | :--- |
 | **Flutter SDK** | `3.50.1` | `flutter.sdk` in `android/local.properties` | Base Framework |
-| **Dart SDK** | `3.14.0` | `C:\Users\Ling\Downloads\flutter\bin\cache\dart-sdk` | Base Engine |
+| **Dart SDK** | `3.14.0` | `<FLUTTER_SDK>\bin\cache\dart-sdk` | Base Engine |
 | **Java JDK** | Temurin `21.0.13+9` (LTS) | `C:\Java\jdk-21` (Specified in Flutter config) | Fully Compatible |
-| **Android SDK** | `37.0.0` (`android-37.0`) | `C:\Users\Ling\AppData\Local\Android\Sdk` | Fully Compatible |
-| **Android Build Tools** | `37.0.0` | `C:\Users\Ling\AppData\Local\Android\Sdk\build-tools\37.0.0` | Fully Compatible |
-| **Android Platform Tools** | `37.0.1` (ADB `1.0.41`) | `C:\Users\Ling\AppData\Local\Android\Sdk\platform-tools` | Fully Compatible |
+| **Android SDK** | `37.0.0` (`android-37.0`) | `<ANDROID_SDK>` | Fully Compatible |
+| **Android Build Tools** | `37.0.0` | `<ANDROID_SDK>\build-tools\37.0.0` | Fully Compatible |
+| **Android Platform Tools** | `37.0.1` (ADB `1.0.41`) | `<ANDROID_SDK>\platform-tools` | Fully Compatible |
 | **Gradle Wrapper** | `9.3.1` | `android/gradle/wrapper/gradle-wrapper.properties` | **Warning** (Flutter recommends >= 9.5.0) |
 | **Android Gradle Plugin** | `9.1.0` | `android/settings.gradle.kts` | **Warning** (Below Flutter minimum 9.1.1) |
 | **Kotlin Gradle Plugin** | `2.4.0` | `android/settings.gradle.kts` | Fully Compatible |

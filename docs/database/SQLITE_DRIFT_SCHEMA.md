@@ -3,11 +3,11 @@
 **Local Engine:** SQLite 3 (WAL Mode) via Drift (`drift: ^2.24.0`, `sqlite3_flutter_libs: ^0.5.28`)  
 **Current Schema Version:** `schemaVersion = 2`  
 **Core Files:**
-- Tables: [smart_inventory_tables.dart](file:///C:/Users/Ling/StudioProjects/smart_inventory/lib/data/local/tables/smart_inventory_tables.dart)
-- DAOs: [smart_inventory_daos.dart](file:///C:/Users/Ling/StudioProjects/smart_inventory/lib/data/local/daos/smart_inventory_daos.dart) (+ generated `smart_inventory_daos.g.dart`)
-- Database & Migrations: [app_database.dart](file:///C:/Users/Ling/StudioProjects/smart_inventory/lib/data/local/app_database.dart) (+ generated `app_database.g.dart`)
-- Lifecycle & Corruption Recovery: [database_service.dart](file:///C:/Users/Ling/StudioProjects/smart_inventory/lib/services/database_service.dart)
-- Repository: [drift_inventory_repository.dart](file:///C:/Users/Ling/StudioProjects/smart_inventory/lib/data/repositories/drift_inventory_repository.dart)
+- Tables: [smart_inventory_tables.dart](../../lib/data/local/tables/smart_inventory_tables.dart)
+- DAOs: [smart_inventory_daos.dart](../../lib/data/local/daos/smart_inventory_daos.dart) (+ generated `smart_inventory_daos.g.dart`)
+- Database & Migrations: [app_database.dart](../../lib/data/local/app_database.dart) (+ generated `app_database.g.dart`)
+- Lifecycle & Corruption Recovery: [database_service.dart](../../lib/services/database_service.dart)
+- Repository: [drift_inventory_repository.dart](../../lib/data/repositories/drift_inventory_repository.dart)
 
 ---
 

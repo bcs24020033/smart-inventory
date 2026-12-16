@@ -1,6 +1,6 @@
 # 02 — Backend Implementation Report
 
-**Directory:** `C:\Users\Ling\StudioProjects\smart_inventory\backend`  
+**Directory:** `<repo-root>\backend`  
 **Stack:** Node.js 24+/26 (built-in `node:sqlite`), Fastify 5.2, `@fastify/cors`, `@fastify/multipart`  
 **Status:** **VERIFIED (7/7 Automated Test Suites PASS + Live Cross-Platform E2E PASS)**
 

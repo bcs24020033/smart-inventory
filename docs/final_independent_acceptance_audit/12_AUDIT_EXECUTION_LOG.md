@@ -1,7 +1,7 @@
 # 12 — Independent Audit Execution Log & Integrity Hashes
 
 - **Audit Date:** 2026-12-15 (UTC)
-- **Workspace Root:** `C:\Users\Ling\StudioProjects\smart_inventory`
+- **Workspace Root:** `<repo-root>`
 - **Git Status:** Not a Git repository (`.git` directory absent at project root)
 - **Toolchain Versions:** Node.js `v26.13.0`, Flutter `3.50.1` (stable), Dart `3.14.0`
 - **Connected Devices (`flutter devices --machine`):** Windows, Chrome, Edge (zero Android physical devices or emulators connected)

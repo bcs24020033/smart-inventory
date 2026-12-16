@@ -1,7 +1,7 @@
 # 01 — Final Independent Acceptance Executive Report
 
 - **Project:** Smart Inventory (Multi-Workspace, Multi-User, Offline-First Inventory & Expiration Tracker)
-- **Workspace Root:** `C:\Users\Ling\StudioProjects\smart_inventory`
+- **Workspace Root:** `<repo-root>`
 - **Audit Mode:** Strict Read-Only Independent Final Acceptance Audit (zero source/schema/config modifications)
 - **Audit Date:** 2026-12-15 (UTC)
 - **Audited Subsystems:** Node.js + Fastify + SQLite Backend, React + Vite Web Admin, Flutter Android Mobile Client, Cross-Platform E2E Integration, Security & Data Integrity, Governance & F2.1/F2.2 Gate Compliance

@@ -1,6 +1,6 @@
 # Smart Inventory — Mobile App Development Progress Report
 
-> **Project Root:** `C:\Users\Ling\StudioProjects\smart_inventory`
+> **Project Root:** `<repo-root>`
 > **Toolchain:** Flutter `3.50.1` (stable) • Dart `3.14.0` • Provider (`ChangeNotifier`) • Liquid Glass UI (Adaptive Light & Dark Mode)
 > **Design Governance Baseline:** Revision 12A.6 + Independent Review Suite (`12a6_r1`–`12a6_r7`)
 > **Status:** **ALL AUTHORIZED MOBILE DEVELOPMENT PHASES (0–10) COMPLETED & VERIFIED**

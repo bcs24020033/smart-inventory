@@ -1,7 +1,7 @@
 # Smart Inventory — Final Independent Acceptance Certificate
 
 **Certificate Date:** 2026-12-16  
-**Project:** Smart Inventory (`C:\Users\Ling\StudioProjects\smart_inventory`)  
+**Project:** Smart Inventory (`<repo-root>`)  
 **Audited Baseline:** Branch `master`, Commit `31721a044972840c0325bad4912250c5b5619327`  
 **Audit Scope:** Strict Read-Only Final Independent Acceptance Audit (Source Inspection, Git & Protected File Integrity, Fresh Automated Test Execution, Isolated Build Verification, Cross-Platform Live E2E Execution, Android Emulator Live Runtime Verification, Architecture A Compliance, and Governance Gate Verification)
 

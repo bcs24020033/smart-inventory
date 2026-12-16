@@ -1,7 +1,7 @@
 # Smart Inventory — Final Project Audit
 
 - **Audit Date:** 2026-12-16
-- **Project Root:** `C:\Users\Ling\StudioProjects\smart_inventory`
+- **Project Root:** `<repo-root>`
 - **Git Baseline Before Completion:** `0ece19e` (on top of preserved tag `hold-baseline-20261216` / `16a735d`)
 - **Overall Engineering Status:** **NOT READY FOR PRODUCTION (BLOCKED BY GOVERNANCE & PHYSICAL QA)** | **READY FOR LOCAL & EMULATOR TECHNICAL DEMONSTRATION**
 - *Correction Note (`DEF-05`): Updated to align with independent acceptance audit evidence (`docs/final_independent_acceptance/`) and post-remediation status (`docs/targeted_remediation/`).*

@@ -2,7 +2,7 @@
 
 - **Date:** 2026-12-16
 - **Project:** Smart Inventory (Multi-Workspace, Multi-User, Offline-First Inventory Management Platform)
-- **Repository Root:** `C:\Users\Ling\StudioProjects\smart_inventory`
+- **Repository Root:** `<repo-root>`
 
 ## 1. Executive Status Matrix (Corrected per `DEF-05` — Historical Baseline `74ed22b`)
 

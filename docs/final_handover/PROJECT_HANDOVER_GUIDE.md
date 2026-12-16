@@ -7,7 +7,7 @@ This guide provides incoming engineers, QA leads, and project owners with everyt
 ## 1. Repository Layout
 
 ```text
-C:\Users\Ling\StudioProjects\smart_inventory
+<repo-root>
 ├── lib/                          # Flutter Mobile Application (Dart)
 │   ├── core/                     # Domain RBAC policy, QuantityMath, Liquid Glass theme tokens
 │   ├── data/                     # Offline-first repository, atomic JSON persistence, sync queue
@@ -57,7 +57,7 @@ Never rewrite Git history on `master`. The following verified rollback anchors a
 
 ## 3. Standard Verification Commands
 
-Run all commands from `C:\Users\Ling\StudioProjects\smart_inventory` (or the specified subdirectory):
+Run all commands from `<repo-root>` (or the specified subdirectory):
 
 ```powershell
 # 1. Backend tests (22 tests)

@@ -9,9 +9,9 @@
 
 | Snapshot | Path | Verification |
 | :--- | :--- | :--- |
-| **Project Hold Backup (Latest)** | `C:\Users\Ling\.gemini\antigravity-acp\brain\3de020f8-bf2f-45d2-8329-1b4f2018a8f1\scratch\project_hold_backup_20261216_1100` | Verified present (`146` files); protected SHA-256 hashes match workspace 100%. |
-| **Phase 2 Pre-Edit Baseline** | `C:\Users\Ling\.gemini\antigravity-acp\brain\3de020f8-bf2f-45d2-8329-1b4f2018a8f1\scratch\phase2_baseline_snapshot` | Verified present and unmodified. |
-| **Phase 1 Remediation Baseline** | `C:\Users\Ling\.gemini\antigravity-acp\brain\3de020f8-bf2f-45d2-8329-1b4f2018a8f1\scratch\baseline_snapshot` | Verified present and unmodified. |
+| **Project Hold Backup (Latest)** | `<local-agent-artifacts>` | Verified present (`146` files); protected SHA-256 hashes match workspace 100%. |
+| **Phase 2 Pre-Edit Baseline** | `<local-agent-artifacts>` | Verified present and unmodified. |
+| **Phase 1 Remediation Baseline** | `<local-agent-artifacts>` | Verified present and unmodified. |
 
 ---
 
@@ -29,7 +29,7 @@
 
 - Prior state: `NO_GIT_REPOSITORY` (`GIT_EXISTS=False`).
 - Action executed prior to any code change:
-  - Initialized repository at `C:\Users\Ling\StudioProjects\smart_inventory\.git`.
+  - Initialized repository at `<repo-root>\.git`.
   - Configured `.git/info/exclude` for `node_modules/`, `web_admin/dist/`, `backend/data/*.db*`, `backend/uploads/*`, `.env*`, and `android/local.properties` so no tracked project file was altered before the initial commit.
   - Committed exact Hold baseline: **`16a735d`** (`235 files`), tagged **`hold-baseline-20261216`**.
 - Generated `.g.dart` / `.drift` files in `lib/`: **`0`**.

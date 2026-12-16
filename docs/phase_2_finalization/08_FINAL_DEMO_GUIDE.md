@@ -22,7 +22,7 @@ Start in local development/demo mode (auto-seeds local demo workspaces `ws_apex`
 
 ```powershell
 # Terminal 1 — Backend API (http://127.0.0.1:4000)
-cd C:\Users\Ling\StudioProjects\smart_inventory\backend
+cd <repo-root>\backend
 $env:PORT = "4000"
 $env:DB_PATH = ".\local_demo.db"
 $env:JWT_SECRET = "<set-a-local-32+-character-random-secret>"
@@ -35,7 +35,7 @@ node src/server.js
 ### React Web Admin (`web_admin/`)
 ```powershell
 # Terminal 2 — React Liquid Glass Web Admin (http://localhost:5173)
-cd C:\Users\Ling\StudioProjects\smart_inventory\web_admin
+cd <repo-root>\web_admin
 $env:VITE_API_BASE_URL = "http://127.0.0.1:4000/api/v1"
 $env:VITE_SHOW_DEMO_HINTS = "true"
 npm.cmd run dev
@@ -44,7 +44,7 @@ npm.cmd run dev
 ### Flutter Mobile / Desktop Client (Project Root)
 ```powershell
 # Terminal 3 — Flutter Client pointed at local backend
-cd C:\Users\Ling\StudioProjects\smart_inventory
+cd <repo-root>
 # On Android Emulator, use http://10.0.2.2:4000/api/v1
 # On Windows / Chrome desktop demo, use http://127.0.0.1:4000/api/v1
 flutter run --dart-define=API_BASE_URL=http://127.0.0.1:4000/api/v1 --dart-define=USE_LIVE_HTTP=true
@@ -71,17 +71,17 @@ In local development mode (`SEED_DEMO` active in `backend/src/db/seed.js`), four
 
 ```powershell
 # 1. Backend tests (12/12 PASS)
-cd C:\Users\Ling\StudioProjects\smart_inventory\backend
+cd <repo-root>\backend
 npm.cmd test
 
 # 2. Web Admin TypeScript, build & Vitest (9/9 PASS)
-cd C:\Users\Ling\StudioProjects\smart_inventory\web_admin
+cd <repo-root>\web_admin
 .\node_modules\.bin\tsc.cmd --noEmit
 npm.cmd run build
 npm.cmd test
 
 # 3. Flutter static analysis, unit/widget tests (67/67 PASS) & debug APK
-cd C:\Users\Ling\StudioProjects\smart_inventory
+cd <repo-root>
 dart analyze lib/ test/
 flutter test --no-pub --no-version-check
 flutter build apk --debug --no-pub --no-version-check

@@ -19,10 +19,10 @@ This second read-only audit provides a comprehensive technical correction and de
 | Tool / Setting | Configured Value | Source File | Status / Role |
 | :--- | :--- | :--- | :--- |
 | **Flutter SDK** | `3.50.1` | `android/local.properties` | Base Framework |
-| **Dart SDK** | `3.14.0` | `C:\Users\Ling\Downloads\flutter\bin\cache\dart-sdk` | Compiler Engine |
+| **Dart SDK** | `3.14.0` | `<FLUTTER_SDK>\bin\cache\dart-sdk` | Compiler Engine |
 | **Java JDK** | Temurin OpenJDK `21.0.13+9` (LTS) | `C:\Java\jdk-21` (Flutter Configured) | Gradle JVM Runtime |
-| **Android SDK** | `37.0.0` (`android-37.0`) | `C:\Users\Ling\AppData\Local\Android\Sdk` | Target Android Platform |
-| **Platform Tools** | `37.0.1` (ADB `1.0.41`) | `C:\Users\Ling\AppData\Local\Android\Sdk\platform-tools` | ADB & Fastboot |
+| **Android SDK** | `37.0.0` (`android-37.0`) | `<ANDROID_SDK>` | Target Android Platform |
+| **Platform Tools** | `37.0.1` (ADB `1.0.41`) | `<ANDROID_SDK>\platform-tools` | ADB & Fastboot |
 | **Gradle Wrapper** | `9.3.1` | `android/gradle/wrapper/gradle-wrapper.properties` | **Warning** (Flutter recommends >= 9.5.0) |
 | **Android Gradle Plugin** | `9.1.0` | `android/settings.gradle.kts` | **Build Blocker** (Flutter requires >= 9.1.1) |
 | **Kotlin Gradle Plugin** | `2.4.0` | `android/settings.gradle.kts` (`apply false`) | KGP Classpath Provider |
@@ -84,7 +84,7 @@ android.builtInKotlin=false
 
 ## 5. Issue 4 — Flutter Plugin Compatibility Evidence
 
-Inspected native Android plugin build files in pub cache (`C:\Users\Ling\AppData\Local\Pub\Cache\hosted\pub.dev\`):
+Inspected native Android plugin build files in pub cache (`<PUB_CACHE>\hosted\pub.dev\`):
 
 1. **`sqlite3_flutter_libs-0.5.42` (`android/build.gradle`):**
    * Uses `com.android.tools.build:gradle:8.7.3` buildscript classpath.

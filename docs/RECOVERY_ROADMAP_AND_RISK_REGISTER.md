@@ -1,7 +1,7 @@
 # Smart Inventory — Recovery Plan, Development Roadmap, Risk Register & Blocker Matrix (Phase D)
 
 **Date:** 2026-12-11  
-**Project Root:** `C:\Users\Ling\StudioProjects\smart_inventory`  
+**Project Root:** `<repo-root>`  
 **Status Policy:** No fabricated completion percentages, dates, or test outcomes. Every status reflects direct filesystem and execution evidence.
 
 ---
@@ -62,6 +62,6 @@ To unlock **F2.2 Physical Database / Drift**, **Backend API**, **React Web Admin
    - Transfers, Notifications & Sync: `OPEN-TR-03`..`07` (shipment/receipt/in-transit/variance exact FK & granularity), `OPEN-NOTIF-01` (separate `NotificationReadState` vs. per-recipient `Notification`), `OPEN-SYNC-03` (canonical `(aggregate_type, aggregate_id)` boundaries for cross-entity offline creation).
 2. **Backend & Web Admin Implementation Stack:**
    - Preferred Backend framework & language (e.g., Node.js + Express/NestJS + PostgreSQL/SQLite, or Python FastAPI, etc.) and target directory path.
-   - Preferred React Web Admin directory path & stack (e.g., `C:\Users\Ling\StudioProjects\smart_inventory\web_admin\` using Vite + React + TypeScript).
+   - Preferred React Web Admin directory path & stack (e.g., `<repo-root>\web_admin\` using Vite + React + TypeScript).
 3. **Android Gradle V3 Upgrade Approval (`DEF-BUILD-01`–`03`):**
    - Confirm authorization to upgrade `android/settings.gradle.kts` (AGP `9.1.0 -> 9.3.1`, KGP `2.4.0 -> 2.4.20`) and `gradle-wrapper.properties` (`9.3.1 -> 9.5.0`) and execute an Android APK build verification.

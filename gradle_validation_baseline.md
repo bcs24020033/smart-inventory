@@ -4,7 +4,7 @@
 
 ## Executive Summary
 
-This report delivers the **Phase V1 Corrected Baseline Snapshot** for the **Smart Inventory** Flutter application based on actual read-only command executions performed in `C:\Users\Ling\StudioProjects\smart_inventory`.
+This report delivers the **Phase V1 Corrected Baseline Snapshot** for the **Smart Inventory** Flutter application based on actual read-only command executions performed in `<repo-root>`.
 
 * **Audit Mode:** 100% Read-Only Shell Execution & File Snapshot
 * **Current AGP Version:** `9.1.0` (`android/settings.gradle.kts` L18)
@@ -16,58 +16,58 @@ This report delivers the **Phase V1 Corrected Baseline Snapshot** for the **Smar
 
 ## 1. Actual System Environment Command Execution
 
-Executed in working directory `C:\Users\Ling\StudioProjects\smart_inventory`:
+Executed in working directory `<repo-root>`:
 
 ```powershell
 # Command 1: Flutter Version
-C:\Users\Ling\StudioProjects\smart_inventory> flutter --version
+<repo-root>> flutter --version
 Flutter 3.50.1 • channel stable • https://github.com/flutter/flutter.git
 Framework • revision ae9b586f34 (2 weeks ago) • 2026-11-18 17:01:07 -0800
 Engine • hash 51379e6df48ea8ee7205623b90fe66491cad8df3 (revision 4d35714800)
 Tools • Dart 3.14.0 • DevTools 2.61.0
 
 # Command 2: Dart Version
-C:\Users\Ling\StudioProjects\smart_inventory> dart --version
+<repo-root>> dart --version
 Dart SDK version: 3.14.0 (stable) (Wed Nov 4 16:28:39 2026 -0800) on "windows_x64"
 
 # Command 3: System Java Version
-C:\Users\Ling\StudioProjects\smart_inventory> java -version
+<repo-root>> java -version
 java version "27.0.1.0.3" 2026-10-25
 Java(TM) SE Runtime Environment (build 27.0.1.0.3+1-2)
 Java HotSpot(TM) 64-Bit Server VM (build 27.0.1.0.3+1-2, mixed mode, sharing)
 
 # Command 4: System JAVA_HOME Inspection
-C:\Users\Ling\StudioProjects\smart_inventory> Write-Output "JAVA_HOME=$env:JAVA_HOME"
+<repo-root>> Write-Output "JAVA_HOME=$env:JAVA_HOME"
 JAVA_HOME=C:\Java\jdk-27
 
 # Command 5: Flutter Doctor Verbose Inspection
-C:\Users\Ling\StudioProjects\smart_inventory> flutter doctor -v
+<repo-root>> flutter doctor -v
 [√] Flutter (Channel stable, 3.50.1, on Microsoft Windows [Version 10.0.26300.9974], locale en-US)
-    • Flutter version 3.50.1 on channel stable at C:\Users\Ling\Downloads\flutter
+    • Flutter version 3.50.1 on channel stable at <FLUTTER_SDK>
     • Dart version 3.14.0
 [√] Windows Version (Windows 11 or higher, 26H2, 2009)
 [√] Android toolchain - develop for Android devices (Android SDK version 37.0.0)
-    • Android SDK at C:\Users\Ling\AppData\Local\Android\Sdk
+    • Android SDK at <ANDROID_SDK>
     • Platform android-37.0, build-tools 37.0.0
-    • ANDROID_HOME = C:\Users\Ling\AppData\Local\Android\Sdk
+    • ANDROID_HOME = <ANDROID_SDK>
     • Java binary at: C:\Java\jdk-21\bin\java
       This JDK is specified in your Flutter configuration (`flutter config --jdk-dir`).
     • Java version OpenJDK Runtime Environment Temurin-21.0.13+9 (build 21.0.13+9-LTS)
 
 # Command 6: Android SDK Installed Platforms
-C:\Users\Ling\StudioProjects\smart_inventory> Get-ChildItem "C:\Users\Ling\AppData\Local\Android\Sdk\platforms"
+<repo-root>> Get-ChildItem "<ANDROID_SDK>\platforms"
 android-34/
 android-35/
 android-36/
 android-37.0/
 
 # Command 7: Android SDK Installed Build-Tools
-C:\Users\Ling\StudioProjects\smart_inventory> Get-ChildItem "C:\Users\Ling\AppData\Local\Android\Sdk\build-tools"
+<repo-root>> Get-ChildItem "<ANDROID_SDK>\build-tools"
 36.0.0/
 37.0.0/
 
 # Command 8: Git Status in Project Root
-C:\Users\Ling\StudioProjects\smart_inventory> git status --porcelain
+<repo-root>> git status --porcelain
 fatal: not a git repository (or any of the parent directories): .git
 ```
 
@@ -96,7 +96,7 @@ fatal: not a git repository (or any of the parent directories): .git
 
 ## 3. Resolved Pub Dependency Baseline (`pubspec.lock`)
 
-Read directly from `C:\Users\Ling\StudioProjects\smart_inventory\pubspec.lock`:
+Read directly from `<repo-root>\pubspec.lock`:
 
 | Package | Declared Version (`pubspec.yaml`) | Resolved Version (`pubspec.lock`) |
 | :--- | :--- | :--- |

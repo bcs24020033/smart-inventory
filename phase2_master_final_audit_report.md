@@ -31,7 +31,7 @@ The audit was conducted strictly under read-only rules:
 
 ## 2. Verified Toolchain Version Constants
 
-Extracted directly from local Flutter 3.50.1 SDK files (`C:\Users\Ling\Downloads\flutter`):
+Extracted directly from local Flutter 3.50.1 SDK files (`<FLUTTER_SDK>`):
 
 | Constant Name | Exact Value | Exact File Path | Line Number |
 | :--- | :---: | :--- | :---: |
@@ -49,7 +49,7 @@ Extracted directly from local Flutter 3.50.1 SDK files (`C:\Users\Ling\Downloads
 
 ## 3. Native Source Inspections & Evidence Categorization (`jni 1.2.1`)
 
-Evidence for native C/C++ source files under `C:\Users\Ling\AppData\Local\Pub\Cache\hosted\pub.dev\jni-1.2.1\src\` is categorized by inspection session:
+Evidence for native C/C++ source files under `<PUB_CACHE>\hosted\pub.dev\jni-1.2.1\src\` is categorized by inspection session:
 
 ### 3.1 Current Execution Verification
 * **`dartjni.c` (551 Lines Total - 100% Read Coverage):**
@@ -70,11 +70,11 @@ Evidence for native C/C++ source files under `C:\Users\Ling\AppData\Local\Pub\Ca
 ## 4. Dart-to-JNI Integration & Generated Wrapper Verification
 
 ### 4.1 Current Verification: Real Implementation (`path_provider_android_real.dart`)
-* **Path:** `C:\Users\Ling\AppData\Local\Pub\Cache\hosted\pub.dev\path_provider_android-2.3.1\lib\src\path_provider_android_real.dart` (153 lines, 100% read in current transcript).
+* **Path:** `<PUB_CACHE>\hosted\pub.dev\path_provider_android-2.3.1\lib\src\path_provider_android_real.dart` (153 lines, 100% read in current transcript).
 * **Architecture:** Initializes `_applicationContext = androidApplicationContext.as(Context.type)` (provided by `package:jni_flutter`). Calls JNI getter extensions on `_applicationContext` (`Context` instance wrapper generated in `path_provider.g.dart`). Converts Java `File` objects to Dart strings via `.toDartString(releaseOriginal: true)` and releases JNI global references via `file.release()`.
 
 ### 4.2 Current Verification: Generated JNI Wrappers (`path_provider.g.dart`)
-* **Path:** `C:\Users\Ling\AppData\Local\Pub\Cache\hosted\pub.dev\path_provider_android-2.3.1\lib\src\path_provider.g.dart` (9,865 lines).
+* **Path:** `<PUB_CACHE>\hosted\pub.dev\path_provider_android-2.3.1\lib\src\path_provider.g.dart` (9,865 lines).
 * **Verified Method IDs, Signatures & Source Line Ranges (Read in Current Transcript):**
 
 | Method | Generated Method ID Variable | Java Method Name | Java Signature | Native JNI C Call | Source Line Range |
@@ -97,7 +97,7 @@ Evidence for native C/C++ source files under `C:\Users\Ling\AppData\Local\Pub\Ca
    * `android/build.gradle` (42 lines): Declares local `buildscript { dependencies { classpath("com.android.tools.build:gradle:8.7.3") } }`.
    * Source: 1 Java file (`Sqlite3FlutterLibsPlugin.java`). **0 Kotlin files.**
 3. **SQLite Original AAR Current Zipfile Verification:**
-   * Cached AAR File Path: `C:\Users\Ling\.gradle\caches\modules-2\files-2.1\eu.simonbinder\sqlite3-native-library\3.52.0\17ce197cd3ff05fe29fe07d929153736dc17abc6\sqlite3-native-library-3.52.0.aar`.
+   * Cached AAR File Path: `<GRADLE_HOME>\caches\modules-2\files-2.1\eu.simonbinder\sqlite3-native-library\3.52.0\17ce197cd3ff05fe29fe07d929153736dc17abc6\sqlite3-native-library-3.52.0.aar`.
    * Inspected entries via Python `zipfile` in current execution transcript:
      * `jni/`
      * `jni/arm64-v8a/libsqlite3.so`

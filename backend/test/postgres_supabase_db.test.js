@@ -4,9 +4,14 @@ import { PGlite } from '@electric-sql/pglite';
 import { PostgresDatabaseAdapter } from '../src/db/databaseAdapter.js';
 import { runPostgresMigrations } from '../src/db/migrationRunner.js';
 import { GATE2_POLICY_REGISTER } from '../src/config/policy.js';
-import { loadEnv } from '../src/config/env.js';
-import { buildApp } from '../src/app.js';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { loadDotEnvFile, loadEnv } from '../src/config/env.js';
+import { createSupabasePool } from '../src/db/postgresConnection.js';
+import { buildAdminApp, buildApp, buildUserApp } from '../src/app.js';
 import { DEMO_PASSWORD } from '../src/db/seed.js';
+import { canonicalPayloadHash } from '../src/security/crypto.js';
 
 async function createRealPostgresAdapter() {
   const pg = new PGlite();
@@ -309,12 +314,288 @@ test('Gate 2 Policy Register (43 items), Gate 5 Production PostgreSQL TLS Guard 
     assert.equal(incEmptyBody.products.length, 0);
 
     // Verify sync_cursors persisted incremented sequence for device
-    const cursorRow = app.db
-      .prepare('SELECT * FROM sync_cursors WHERE workspace_id = ? AND device_id = ?')
-      .get('ws_apex', 'dev_tablet_01');
+    const cursorRow = await app.db.queryOne(
+      'SELECT * FROM sync_cursors WHERE workspace_id = ? AND device_id = ?',
+      ['ws_apex', 'dev_tablet_01'],
+    );
     assert.ok(cursorRow);
     assert.equal(Number(cursorRow.last_server_seq), 2);
   } finally {
     await app.close();
   }
 });
+
+test('PostgreSQL 17 Full HTTP E2E (Architecture A): User Backend & Admin Backend serve Auth, Catalog, Inventory, Reports, Sync & Governance directly on PostgreSQL 17', async () => {
+  const pg = new PGlite();
+  const sharedPgAdapter = new PostgresDatabaseAdapter(pg, { isPglite: true });
+  const userApp = await buildUserApp({
+    dbAdapter: sharedPgAdapter,
+    dbDriver: 'postgres',
+    autoMigrate: true,
+    seed: true,
+  });
+  const adminApp = await buildAdminApp({
+    dbAdapter: sharedPgAdapter,
+    dbDriver: 'postgres',
+    autoMigrate: false,
+    seed: false,
+  });
+
+  try {
+    // 1. Both services report dbDriver='postgres'
+    const uHealth = (await userApp.inject({ method: 'GET', url: '/api/v1/health' })).json();
+    const aHealth = (await adminApp.inject({ method: 'GET', url: '/api/v1/health' })).json();
+    assert.equal(uHealth.dbDriver, 'postgres');
+    assert.equal(uHealth.architectureRole, 'USER_BACKEND');
+    assert.equal(aHealth.dbDriver, 'postgres');
+    assert.equal(aHealth.architectureRole, 'ADMIN_BACKEND');
+
+    // 2. Owner login on both User Backend and Admin Backend
+    const ownerUserLogin = await userApp.inject({
+      method: 'POST',
+      url: '/api/v1/auth/login',
+      payload: { email: 'owner@smartinventory.app', password: DEMO_PASSWORD },
+    });
+    assert.equal(ownerUserLogin.statusCode, 200);
+    const userToken = ownerUserLogin.json().accessToken;
+    const userRefresh = ownerUserLogin.json().refreshToken;
+
+    const ownerAdminLogin = await adminApp.inject({
+      method: 'POST',
+      url: '/api/v1/auth/login',
+      payload: { email: 'owner@smartinventory.app', password: DEMO_PASSWORD },
+    });
+    assert.equal(ownerAdminLogin.statusCode, 200);
+    const adminToken = ownerAdminLogin.json().accessToken;
+
+    // Cross-realm isolation still holds on PostgreSQL
+    const crossRealm = await adminApp.inject({
+      method: 'GET',
+      url: '/api/v1/admin/overview',
+      headers: { authorization: `Bearer ${userToken}`, 'x-workspace-id': 'ws_apex' },
+    });
+    assert.equal(crossRealm.statusCode, 401);
+
+    // Refresh token rotation on PostgreSQL
+    const refreshed = await userApp.inject({
+      method: 'POST',
+      url: '/api/v1/auth/refresh',
+      payload: { refreshToken: userRefresh },
+    });
+    assert.equal(refreshed.statusCode, 200);
+    const activeUserToken = refreshed.json().accessToken;
+
+    // Guest demo mode on PostgreSQL
+    const guestRes = await userApp.inject({
+      method: 'POST',
+      url: '/api/v1/auth/guest',
+    });
+    assert.equal(guestRes.statusCode, 200);
+    assert.equal(guestRes.json().user.isGuest, true);
+
+    // 3. New User Registration + Cross-workspace 403 isolation on PostgreSQL
+    const regRes = await userApp.inject({
+      method: 'POST',
+      url: '/api/v1/auth/register',
+      payload: {
+        email: 'pg_tenant@smartinventory.app',
+        password: 'PgStrongPassword!2026',
+        displayName: 'PG Tenant Owner',
+        workspaceName: 'PG Clinic Hub',
+      },
+    });
+    assert.equal(regRes.statusCode, 201);
+    const newTenantToken = regRes.json().accessToken;
+    const blockedCrossWs = await userApp.inject({
+      method: 'GET',
+      url: '/api/v1/products',
+      headers: { authorization: `Bearer ${newTenantToken}`, 'x-workspace-id': 'ws_apex' },
+    });
+    assert.equal(blockedCrossWs.statusCode, 403);
+
+    // 4. Create Product + Post Stock Movement on User Backend (PostgreSQL 17)
+    const createProdRes = await userApp.inject({
+      method: 'POST',
+      url: '/api/v1/products',
+      headers: { authorization: `Bearer ${activeUserToken}`, 'x-workspace-id': 'ws_apex' },
+      payload: {
+        sku: 'PG-LIVE-001',
+        name: 'PostgreSQL Verified Saline 500ml',
+        barcode: '0998877665544',
+        categoryId: 'cat_cold',
+        baseUnitId: 'uom_ea',
+        lowStockThreshold: 10,
+      },
+    });
+    assert.equal(createProdRes.statusCode, 201);
+    const createdProd = createProdRes.json().product;
+    assert.equal(createdProd.barcode, '0998877665544'); // Leading zero preserved (TEXT OID!)
+
+    const stockInRes = await userApp.inject({
+      method: 'POST',
+      url: '/api/v1/inventory/movements',
+      headers: { authorization: `Bearer ${activeUserToken}`, 'x-workspace-id': 'ws_apex' },
+      payload: {
+        transactionType: 'STOCK_IN',
+        productId: createdProd.id,
+        locationId: 'loc_cold_a',
+        quantityScaled: 25_000_000,
+        unitId: 'uom_ea',
+        reasonCode: 'PURCHASE_RECEIPT',
+        notes: 'PG17 HTTP stock receipt',
+      },
+    });
+    assert.equal(stockInRes.statusCode, 201);
+
+    // 5. Offline Sync Pull (FULL -> INCREMENTAL) & Idempotent Sync Mutation on PostgreSQL 17
+    const fullPull = await userApp.inject({
+      method: 'GET',
+      url: '/api/v1/sync/pull?deviceId=dev_pg17_mobile',
+      headers: { authorization: `Bearer ${activeUserToken}`, 'x-workspace-id': 'ws_apex' },
+    });
+    assert.equal(fullPull.statusCode, 200);
+    assert.equal(fullPull.json().syncMode, 'FULL');
+    assert.ok(fullPull.json().products.some((p) => p.sku === 'PG-LIVE-001'));
+
+    const incPull = await userApp.inject({
+      method: 'GET',
+      url: `/api/v1/sync/pull?since=${encodeURIComponent(fullPull.json().cursor)}&deviceId=dev_pg17_mobile`,
+      headers: { authorization: `Bearer ${activeUserToken}`, 'x-workspace-id': 'ws_apex' },
+    });
+    assert.equal(incPull.statusCode, 200);
+    assert.equal(incPull.json().syncMode, 'INCREMENTAL');
+
+    const syncMutationPayload = {
+      operationType: 'STOCK_OUT',
+      payload: {
+        productId: createdProd.id,
+        locationId: 'loc_cold_a',
+        quantityScaled: 5_000_000,
+        unitId: 'uom_ea',
+        reasonCode: 'CUSTOMER_DISPATCH',
+        notes: 'PG17 offline dispense',
+      },
+    };
+    const payloadHash = canonicalPayloadHash(syncMutationPayload);
+    const mut1 = await userApp.inject({
+      method: 'POST',
+      url: '/api/v1/sync/mutations',
+      headers: {
+        authorization: `Bearer ${activeUserToken}`,
+        'x-workspace-id': 'ws_apex',
+        'idempotency-key': 'pg17-idem-key-001',
+        'x-payload-hash': payloadHash,
+      },
+      payload: syncMutationPayload,
+    });
+    assert.equal(mut1.statusCode, 200);
+
+    // Replay same idempotency key returns identical cached response without double-deducting
+    const mut2 = await userApp.inject({
+      method: 'POST',
+      url: '/api/v1/sync/mutations',
+      headers: {
+        authorization: `Bearer ${activeUserToken}`,
+        'x-workspace-id': 'ws_apex',
+        'idempotency-key': 'pg17-idem-key-001',
+        'x-payload-hash': payloadHash,
+      },
+      payload: syncMutationPayload,
+    });
+    assert.equal(mut2.statusCode, 200);
+    assert.equal(mut2.json().syncAck.replayed, true);
+
+    // 6. Admin Backend sees exact balance (25 - 5 = 20) & governance/audit logs in shared PostgreSQL 17!
+    const balancesRes = await adminApp.inject({
+      method: 'GET',
+      url: '/api/v1/inventory/balances',
+      headers: { authorization: `Bearer ${adminToken}`, 'x-workspace-id': 'ws_apex' },
+    });
+    assert.equal(balancesRes.statusCode, 200);
+    const prodBal = balancesRes.json().balances.find((b) => b.product_id === createdProd.id);
+    assert.ok(prodBal);
+    assert.equal(Number(prodBal.on_hand_quantity_scaled), 20_000_000);
+
+    const dashRes = await adminApp.inject({
+      method: 'GET',
+      url: '/api/v1/reports/dashboard',
+      headers: { authorization: `Bearer ${adminToken}`, 'x-workspace-id': 'ws_apex' },
+    });
+    assert.equal(dashRes.statusCode, 200);
+    assert.ok(dashRes.json().kpis.totalProducts >= 4);
+
+    const govRes = await adminApp.inject({
+      method: 'GET',
+      url: '/api/v1/admin/overview',
+      headers: { authorization: `Bearer ${adminToken}`, 'x-workspace-id': 'ws_apex' },
+    });
+    assert.equal(govRes.statusCode, 200);
+    assert.ok(govRes.json().governance.auditLogCount > 0);
+
+    const auditRes = await adminApp.inject({
+      method: 'GET',
+      url: '/api/v1/audit-logs',
+      headers: { authorization: `Bearer ${adminToken}`, 'x-workspace-id': 'ws_apex' },
+    });
+    assert.equal(auditRes.statusCode, 200);
+    assert.ok(auditRes.json().auditLogs.length > 0);
+  } finally {
+    await userApp.close();
+    await adminApp.close();
+    await sharedPgAdapter.close();
+  }
+});
+
+test('Supabase Cloud Config: .env auto-loader preserves existing env vars and verify-full validates CA cert path', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'smart-inv-env-'));
+  const envFile = path.join(tmpDir, '.env');
+  const dummyCaFile = path.join(tmpDir, 'prod-supabase.cer');
+  const testKeyLoaded = 'SMART_INV_TEST_DOTENV_LOADED';
+  const testKeyExisting = 'SMART_INV_TEST_DOTENV_EXISTING';
+  try {
+    fs.writeFileSync(
+      envFile,
+      [
+        '# Comment line should be ignored',
+        `${testKeyLoaded}="loaded-from-dotenv"`,
+        `${testKeyExisting}=from-file-should-not-override`,
+      ].join('\n'),
+      'utf8',
+    );
+    fs.writeFileSync(dummyCaFile, '-----BEGIN CERTIFICATE-----\nTEST\n-----END CERTIFICATE-----\n', 'utf8');
+
+    delete process.env[testKeyLoaded];
+    process.env[testKeyExisting] = 'explicit-shell-value';
+
+    const loadRes = loadDotEnvFile(envFile);
+    assert.equal(loadRes.loaded, true);
+    assert.equal(process.env[testKeyLoaded], 'loaded-from-dotenv');
+    assert.equal(process.env[testKeyExisting], 'explicit-shell-value');
+
+    // Missing CA cert path under verify-full must fail closed
+    assert.throws(
+      () =>
+        createSupabasePool({
+          databaseUrl: 'postgresql://postgres.ref:pw@aws-0-ap-southeast-1.pooler.supabase.com:5432/postgres',
+          sslMode: 'verify-full',
+          caCertPath: path.join(tmpDir, 'nonexistent.cer'),
+        }),
+      /SUPABASE_TLS_CA_MISSING/,
+    );
+
+    // Valid CA cert file under verify-full creates pool with rejectUnauthorized=true and loaded CA
+    const pool = createSupabasePool({
+      databaseUrl: 'postgresql://postgres.ref:pw@aws-0-ap-southeast-1.pooler.supabase.com:5432/postgres',
+      sslMode: 'verify-full',
+      caCertPath: dummyCaFile,
+    });
+    assert.equal(pool.options.ssl.rejectUnauthorized, true);
+    assert.ok(String(pool.options.ssl.ca).includes('BEGIN CERTIFICATE'));
+    await pool.end();
+  } finally {
+    delete process.env[testKeyLoaded];
+    delete process.env[testKeyExisting];
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+

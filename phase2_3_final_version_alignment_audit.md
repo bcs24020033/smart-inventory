@@ -4,7 +4,7 @@
 
 ## Executive Summary
 
-This third read-only audit performs source-level extraction of version constants from the local Flutter SDK (`C:\Users\Ling\Downloads\flutter`), evaluates official toolchain compatibility ranges, clarifies Flutter's automatic Kotlin plugin application behavior, and conducts a direct source code audit of all 5 active native Android plugin dependencies.
+This third read-only audit performs source-level extraction of version constants from the local Flutter SDK (`<FLUTTER_SDK>`), evaluates official toolchain compatibility ranges, clarifies Flutter's automatic Kotlin plugin application behavior, and conducts a direct source code audit of all 5 active native Android plugin dependencies.
 
 * **Audit Mode:** 100% Read-Only Source Code Analysis
 * **Verified KGP Build Blocker:** Current KGP `2.4.0` < minimum required `2.4.10` (`errorKGPVersion` in `DependencyVersionChecker.kt`).
@@ -63,27 +63,27 @@ Extracted directly from the local Flutter SDK source code:
 Direct source code inspection of all active native Android dependencies in `.pub-cache`:
 
 1. **`flutter_secure_storage` (`9.2.4`)**:
-   * **Path:** `C:\Users\Ling\AppData\Local\Pub\Cache\hosted\pub.dev\flutter_secure_storage-9.2.4\android\build.gradle`
+   * **Path:** `<PUB_CACHE>\hosted\pub.dev\flutter_secure_storage-9.2.4\android\build.gradle`
    * **Declarations:** `classpath 'com.android.tools.build:gradle:8.5.1'`, `apply plugin: 'com.android.library'`, `compileSdk 34`, `minSdkVersion 19`.
    * **Applies External KGP:** No. Written 100% in Java (`FlutterSecureStoragePlugin.java`).
    * **Built-in Kotlin Migration Required:** No.
 2. **`sqlite3_flutter_libs` (`0.5.42`)**:
-   * **Path:** `C:\Users\Ling\AppData\Local\Pub\Cache\hosted\pub.dev\sqlite3_flutter_libs-0.5.42\android\build.gradle`
+   * **Path:** `<PUB_CACHE>\hosted\pub.dev\sqlite3_flutter_libs-0.5.42\android\build.gradle`
    * **Declarations:** `classpath("com.android.tools.build:gradle:8.7.3")`, `apply plugin: "com.android.library"`, `compileSdk = 35`, `minSdk = 21`.
    * **Applies External KGP:** No. Loads pre-compiled native SQLite C++ libraries via Dart FFI.
    * **Built-in Kotlin Migration Required:** No.
 3. **`path_provider_android` (`2.3.1`)**:
-   * **Path:** `C:\Users\Ling\AppData\Local\Pub\Cache\hosted\pub.dev\path_provider_android-2.3.1\`
+   * **Path:** `<PUB_CACHE>\hosted\pub.dev\path_provider_android-2.3.1\`
    * **Declarations:** FFI-based Dart package (no native `android/` build.gradle required).
    * **Applies External KGP:** No.
    * **Built-in Kotlin Migration Required:** No.
 4. **`jni` (`1.2.1`)**:
-   * **Path:** `C:\Users\Ling\AppData\Local\Pub\Cache\hosted\pub.dev\jni-1.2.1\android\`
+   * **Path:** `<PUB_CACHE>\hosted\pub.dev\jni-1.2.1\android\`
    * **Declarations:** Native C/C++ CMake build script (`CMakeLists.txt`, `dartjni.c`).
    * **Applies External KGP:** No.
    * **Built-in Kotlin Migration Required:** No.
 5. **`jni_flutter` (`1.1.0`)**:
-   * **Path:** `C:\Users\Ling\AppData\Local\Pub\Cache\hosted\pub.dev\jni_flutter-1.1.0\android\build.gradle`
+   * **Path:** `<PUB_CACHE>\hosted\pub.dev\jni_flutter-1.1.0\android\build.gradle`
    * **Declarations:** `apply plugin: 'com.android.library'`, `compileSdk = 35`, `minSdk = 21`.
    * **Applies External KGP:** No. Written 100% in Java (`JniFlutterPlugin.java`).
    * **Built-in Kotlin Migration Required:** No.

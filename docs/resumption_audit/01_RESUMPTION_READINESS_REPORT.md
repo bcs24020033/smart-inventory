@@ -1,7 +1,7 @@
 # 01 — Project Resumption Readiness Report
 
 - **Audit Date & Time:** `2026-12-16 11:20 (+08:00)`
-- **Project:** Smart Inventory (`C:\Users\Ling\StudioProjects\smart_inventory`)
+- **Project:** Smart Inventory (`<repo-root>`)
 - **Pre-Audit State:** `ON HOLD — PRESERVED` (Phase 2 completed `2026-12-15`; Hold documented `2026-12-16`)
 - **Resumption Audit Verdict:** **`GO — SAFE TO RESUME NON-BLOCKED DEVELOPMENT`** *(with strict adherence to all 5 unapproved Owner Governance Gates)*
 

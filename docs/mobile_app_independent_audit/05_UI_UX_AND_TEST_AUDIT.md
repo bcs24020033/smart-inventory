@@ -55,7 +55,7 @@
 
 Executed command:
 ```powershell
-$env:FLUTTER_SUPPRESS_ANALYTICS='true'; C:\Users\Ling\Downloads\flutter\bin\flutter.bat test --no-pub --no-version-check --reporter expanded
+$env:FLUTTER_SUPPRESS_ANALYTICS='true'; <FLUTTER_SDK>\bin\flutter.bat test --no-pub --no-version-check --reporter expanded
 ```
 Result: **`exitCode = 0` — `47` passed, `0` failed, `0` skipped.**
 

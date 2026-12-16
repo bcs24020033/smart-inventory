@@ -2,7 +2,7 @@
 
 - **Date:** `2026-12-16`
 - **Project Status:** **ON HOLD — PRESERVED**
-- **Source Control Warning:** `NO_GIT_REPOSITORY` exists in `C:\Users\Ling\StudioProjects\smart_inventory`. Recovery relies on the timestamped backups documented below until Git is initialized upon resumption.
+- **Source Control Warning:** `NO_GIT_REPOSITORY` exists in `<repo-root>`. Recovery relies on the timestamped backups documented below until Git is initialized upon resumption.
 
 ---
 
@@ -12,9 +12,9 @@ All backups are stored outside the workspace root in the Antigravity conversatio
 
 | Backup Snapshot | Absolute Path | Scope & Purpose |
 | :--- | :--- | :--- |
-| **Project Hold Final Backup (Primary — Latest)** | `C:\Users\Ling\.gemini\antigravity-acp\brain\3de020f8-bf2f-45d2-8329-1b4f2018a8f1\scratch\project_hold_backup_20261216_1100` | **146 files** — Exact Phase 2 final state (`lib/`, `test/`, `backend/src/`, `backend/test/`, `web_admin/src/`, `android/app/src/`, `docs/phase_2_finalization/`, manifests & lockfiles). |
-| **Phase 2 Pre-Edit Baseline** | `C:\Users\Ling\.gemini\antigravity-acp\brain\3de020f8-bf2f-45d2-8329-1b4f2018a8f1\scratch\phase2_baseline_snapshot` | State immediately prior to Phase 2 finalization edits. |
-| **Phase 1 Remediation Baseline** | `C:\Users\Ling\.gemini\antigravity-acp\brain\3de020f8-bf2f-45d2-8329-1b4f2018a8f1\scratch\baseline_snapshot` | State immediately prior to Final Remediation edits. |
+| **Project Hold Final Backup (Primary — Latest)** | `<local-agent-artifacts>` | **146 files** — Exact Phase 2 final state (`lib/`, `test/`, `backend/src/`, `backend/test/`, `web_admin/src/`, `android/app/src/`, `docs/phase_2_finalization/`, manifests & lockfiles). |
+| **Phase 2 Pre-Edit Baseline** | `<local-agent-artifacts>` | State immediately prior to Phase 2 finalization edits. |
+| **Phase 1 Remediation Baseline** | `<local-agent-artifacts>` | State immediately prior to Final Remediation edits. |
 
 ### Protected File SHA-256 Reference Checksums
 
@@ -67,14 +67,14 @@ All session-started servers were cleanly stopped before placing the project on H
 
 ### Step 1 — Start Central Backend (Terminal 1)
 ```powershell
-cd C:\Users\Ling\StudioProjects\smart_inventory\backend
+cd <repo-root>\backend
 npm run dev
 # Verify: Invoke-RestMethod http://127.0.0.1:4000/api/v1/health
 ```
 
 ### Step 2 — Start React Web Admin (Terminal 2)
 ```powershell
-cd C:\Users\Ling\StudioProjects\smart_inventory\web_admin
+cd <repo-root>\web_admin
 npm run dev
 # Opens at http://localhost:5173
 ```
@@ -82,7 +82,7 @@ npm run dev
 
 ### Step 3 — Run Flutter Mobile App (Terminal 3 or Android Studio)
 ```powershell
-cd C:\Users\Ling\StudioProjects\smart_inventory
+cd <repo-root>
 flutter run -d <device-id>
 # Or install preserved Debug APK directly:
 # adb -s <device-id> install -r build\app\outputs\flutter-apk\app-debug.apk
@@ -108,6 +108,6 @@ flutter run -d <device-id>
    - Re-verify the SHA-256 hashes of `lib/services/database_service.dart`, `pubspec.yaml`, and `android/settings.gradle.kts` against Section 1. If any hash differs unexpectedly, **stop and investigate** before modifying files.
    - Recommend initializing a Git repository (`git init`) and committing the untouched Hold baseline as commit `1` before starting any post-hold phase.
 2. **Restoring from the Hold Backup (if workspace corruption occurs):**
-   - Copy required directories/files from `project_hold_backup_20261216_1100` back into `C:\Users\Ling\StudioProjects\smart_inventory\`.
+   - Copy required directories/files from `project_hold_backup_20261216_1100` back into `<repo-root>\`.
    - Reinstall dependencies if needed (`flutter pub get`, `cd backend && npm ci`, `cd web_admin && npm ci`).
    - Re-run all commands in Section 5 and confirm 12/12 Backend, 9/9 Web Admin, and 67/67 Flutter tests pass before beginning new work.

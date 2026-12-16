@@ -1,7 +1,7 @@
 # Smart Inventory — Mobile App Independent Implementation Audit
 ## 01. Executive Audit Report
 
-- **Project Root:** `C:\Users\Ling\StudioProjects\smart_inventory`
+- **Project Root:** `<repo-root>`
 - **Audit Mode:** Strictly Read-Only Independent Forensic Engineering Audit (Zero Source, Dependency, Gradle, Database, or Historical Doc Modifications)
 - **Audit Date:** `2026-12-12`
 - **Toolchain Observed:** Flutter `3.50.1` (`v3.47.0-0.0.pre` framework / Dart `3.14.0`), Android Gradle Plugin `9.1.0`, Gradle `9.3.1`

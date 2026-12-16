@@ -1,7 +1,7 @@
 # Smart Inventory — Database-First Completion Report
 
 **Date:** 2026-12-16  
-**Project Path:** `C:\Users\Ling\StudioProjects\smart_inventory`  
+**Project Path:** `<repo-root>`  
 **Working Branch:** `feat/cloud-supabase-drift-gate1-5`  
 **Pre-Gate-1–5 Baseline Checkpoint:** Commit `d5e4924` / Tag `pre-gate1-5-baseline-20261216`  
 **Phase Boundary:** **DATABASE PHASE COMPLETE — STOPPED BEFORE ANDROID APK RELEASE / SIGNING**
@@ -22,7 +22,7 @@
 
 ## 2. Gate 2 Policy Register Summary (43 Items)
 
-Implemented transparently in [policy.js](file:///C:/Users/Ling/StudioProjects/smart_inventory/backend/src/config/policy.js):
+Implemented transparently in [policy.js](../../backend/src/config/policy.js):
 - **35 Tier-2 Items (`PROVISIONAL_DEFAULT`):** Reversible V1 engineering defaults covering workspace lifecycle, reservation TTL (`30m`), stock thresholds, pagination limits, sync batch size (`50`), stale `PROCESSING` timeout (`120s`), idempotency retention (`7d`), upload size limits (`5 MB`), and rate limits. None were silently promoted to permanently approved policy; every item retains `status: 'PROVISIONAL_DEFAULT'` for owner review.
 - **8 Tier-3 Items (`DEFERRED_POST_V1`):** Multi-currency FX ledger, automated scheduled email reports, external ERP webhooks, biometric key-wrapped SQLCipher mobile encryption, barcode label PDF printing, automated supplier PO reordering, SSO/SAML federation, and multi-region active-active replication.
 
@@ -30,16 +30,16 @@ Implemented transparently in [policy.js](file:///C:/Users/Ling/StudioProjects/sm
 
 ## 3. Complete Deliverables Checklist (`docs/database/`)
 
-1. [DATABASE_ARCHITECTURE.md](file:///C:/Users/Ling/StudioProjects/smart_inventory/docs/database/DATABASE_ARCHITECTURE.md)
-2. [FINAL_ERD.md](file:///C:/Users/Ling/StudioProjects/smart_inventory/docs/database/FINAL_ERD.md)
-3. [POSTGRESQL_SCHEMA.md](file:///C:/Users/Ling/StudioProjects/smart_inventory/docs/database/POSTGRESQL_SCHEMA.md)
-4. [SQLITE_DRIFT_SCHEMA.md](file:///C:/Users/Ling/StudioProjects/smart_inventory/docs/database/SQLITE_DRIFT_SCHEMA.md)
-5. [DATABASE_MIGRATION_GUIDE.md](file:///C:/Users/Ling/StudioProjects/smart_inventory/docs/database/DATABASE_MIGRATION_GUIDE.md)
-6. [SUPABASE_SETUP_GUIDE.md](file:///C:/Users/Ling/StudioProjects/smart_inventory/docs/database/SUPABASE_SETUP_GUIDE.md)
-7. [DATABASE_SECURITY_REPORT.md](file:///C:/Users/Ling/StudioProjects/smart_inventory/docs/database/DATABASE_SECURITY_REPORT.md)
-8. [OFFLINE_SYNC_DESIGN.md](file:///C:/Users/Ling/StudioProjects/smart_inventory/docs/database/OFFLINE_SYNC_DESIGN.md)
-9. [DATABASE_TEST_REPORT.md](file:///C:/Users/Ling/StudioProjects/smart_inventory/docs/database/DATABASE_TEST_REPORT.md)
-10. [DATABASE_COMPLETION_REPORT.md](file:///C:/Users/Ling/StudioProjects/smart_inventory/docs/database/DATABASE_COMPLETION_REPORT.md) *(this document)*
+1. [DATABASE_ARCHITECTURE.md](./DATABASE_ARCHITECTURE.md)
+2. [FINAL_ERD.md](./FINAL_ERD.md)
+3. [POSTGRESQL_SCHEMA.md](./POSTGRESQL_SCHEMA.md)
+4. [SQLITE_DRIFT_SCHEMA.md](./SQLITE_DRIFT_SCHEMA.md)
+5. [DATABASE_MIGRATION_GUIDE.md](./DATABASE_MIGRATION_GUIDE.md)
+6. [SUPABASE_SETUP_GUIDE.md](./SUPABASE_SETUP_GUIDE.md)
+7. [DATABASE_SECURITY_REPORT.md](./DATABASE_SECURITY_REPORT.md)
+8. [OFFLINE_SYNC_DESIGN.md](./OFFLINE_SYNC_DESIGN.md)
+9. [DATABASE_TEST_REPORT.md](./DATABASE_TEST_REPORT.md)
+10. [DATABASE_COMPLETION_REPORT.md](./DATABASE_COMPLETION_REPORT.md) *(this document)*
 
 ---
 

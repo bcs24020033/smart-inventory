@@ -1,7 +1,7 @@
 # Smart Inventory — Test & Validation Report (Fresh Evidence)
 
 **Validation Date:** 2026-12-16  
-**Workspace Root:** `C:\Users\Ling\StudioProjects\smart_inventory`  
+**Workspace Root:** `<repo-root>`  
 **Evidence Standard:** Every result in Section 1 and Section 2 was freshly executed AFTER all Autonomous Continuation edits. Historical baseline numbers are explicitly separated in Section 3. Physical Android hardware verification is explicitly reported as **NOT VERIFIED** in Section 4.
 
 ---

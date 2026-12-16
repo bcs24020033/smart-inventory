@@ -1,36 +1,31 @@
 import { resolveWorkspaceContext } from '../security/rbac.js';
-import { cloneRows, withTransaction } from '../db/connection.js';
 import { sweepExpiredReservations } from '../services/inventoryService.js';
 
 export function registerReportRoutes(app, { db, env }) {
   app.get('/api/v1/reports/dashboard', async (request, reply) => {
-    const ctx = resolveWorkspaceContext(request, db, env, { requireActive: false, permission: 'reports:read' });
-    withTransaction(db, () => sweepExpiredReservations(db, ctx.workspace.id));
+    const ctx = await resolveWorkspaceContext(request, db, env, { requireActive: false, permission: 'reports:read' });
+    await db.transaction(async (db) => await sweepExpiredReservations(db, ctx.workspace.id));
     const wsId = ctx.workspace.id;
 
     const totalProducts = Number(
-      db.prepare(`SELECT COUNT(*) AS cnt FROM products WHERE workspace_id = ? AND status = 'ACTIVE'`).get(wsId).cnt,
+      (await db.queryOne(`SELECT COUNT(*) AS cnt FROM products WHERE workspace_id = ? AND status = 'ACTIVE'`, [wsId])).cnt,
     );
     const totalWarehouses = Number(
-      db.prepare(`SELECT COUNT(*) AS cnt FROM warehouses WHERE workspace_id = ? AND status = 'ACTIVE'`).get(wsId).cnt,
+      (await db.queryOne(`SELECT COUNT(*) AS cnt FROM warehouses WHERE workspace_id = ? AND status = 'ACTIVE'`, [wsId])).cnt,
     );
     const totalLocations = Number(
-      db.prepare(`SELECT COUNT(*) AS cnt FROM storage_locations WHERE workspace_id = ? AND status = 'ACTIVE'`).get(wsId).cnt,
+      (await db.queryOne(`SELECT COUNT(*) AS cnt FROM storage_locations WHERE workspace_id = ? AND status = 'ACTIVE'`, [wsId])).cnt,
     );
     const totalMembers = Number(
-      db.prepare(`SELECT COUNT(*) AS cnt FROM workspace_memberships WHERE workspace_id = ? AND status = 'ACTIVE'`).get(wsId).cnt,
+      (await db.queryOne(`SELECT COUNT(*) AS cnt FROM workspace_memberships WHERE workspace_id = ? AND status = 'ACTIVE'`, [wsId])).cnt,
     );
-    const stockTotals = db
-      .prepare(`
+    const stockTotals = (await db.queryOne(`
         SELECT COALESCE(SUM(on_hand_quantity_scaled), 0) AS on_hand,
                COALESCE(SUM(reserved_quantity_scaled), 0) AS reserved
         FROM inventory_balances WHERE workspace_id = ?
-      `)
-      .get(wsId);
+      `, [wsId]));
 
-    const lowStockItems = cloneRows(
-      db
-        .prepare(`
+    const lowStockItems = (await db.queryAll(`
           SELECT p.id, p.sku, p.name, p.low_stock_threshold_scaled,
                  COALESCE(SUM(b.on_hand_quantity_scaled), 0) AS total_on_hand_scaled,
                  u.code AS unit_code
@@ -38,72 +33,50 @@ export function registerReportRoutes(app, { db, env }) {
           JOIN units_of_measure u ON u.id = p.base_unit_id
           LEFT JOIN inventory_balances b ON b.product_id = p.id
           WHERE p.workspace_id = ? AND p.status = 'ACTIVE'
-          GROUP BY p.id
-          HAVING total_on_hand_scaled <= p.low_stock_threshold_scaled
+          GROUP BY p.id, p.sku, p.name, p.low_stock_threshold_scaled, u.code
+          HAVING COALESCE(SUM(b.on_hand_quantity_scaled), 0) <= p.low_stock_threshold_scaled
           ORDER BY total_on_hand_scaled ASC
-        `)
-        .all(wsId),
-    );
+        `, [wsId]));
 
     const cutoff30d = new Date(Date.now() + 30 * 86_400_000).toISOString().slice(0, 10);
-    const expiringBatches = cloneRows(
-      db
-        .prepare(`
+    const expiringBatches = (await db.queryAll(`
           SELECT pb.*, p.sku, p.name AS product_name
           FROM physical_batches pb
           JOIN products p ON p.id = pb.product_id
           WHERE pb.workspace_id = ? AND pb.expiry_date IS NOT NULL AND pb.expiry_date <= ?
           ORDER BY pb.expiry_date ASC
-        `)
-        .all(wsId, cutoff30d),
-    );
+        `, [wsId, cutoff30d]));
 
-    const quarantinedBatches = cloneRows(
-      db
-        .prepare(`
+    const quarantinedBatches = (await db.queryAll(`
           SELECT pb.*, p.sku, p.name AS product_name
           FROM physical_batches pb
           JOIN products p ON p.id = pb.product_id
           WHERE pb.workspace_id = ? AND pb.is_quarantined = 1
-        `)
-        .all(wsId),
-    );
+        `, [wsId]));
 
     const pendingDisposals = Number(
-      db
-        .prepare(`SELECT COUNT(*) AS cnt FROM stock_transactions WHERE workspace_id = ? AND transaction_type = 'DISPOSAL' AND status = 'PENDING_APPROVAL'`)
-        .get(wsId).cnt,
+      (await db.queryOne(`SELECT COUNT(*) AS cnt FROM stock_transactions WHERE workspace_id = ? AND transaction_type = 'DISPOSAL' AND status = 'PENDING_APPROVAL'`, [wsId])).cnt,
     );
     const activeTransfers = Number(
-      db
-        .prepare(`SELECT COUNT(*) AS cnt FROM stock_transfers WHERE workspace_id = ? AND status NOT IN ('COMPLETED','CANCELLED')`)
-        .get(wsId).cnt,
+      (await db.queryOne(`SELECT COUNT(*) AS cnt FROM stock_transfers WHERE workspace_id = ? AND status NOT IN ('COMPLETED','CANCELLED')`, [wsId])).cnt,
     );
 
-    const movementBreakdown = cloneRows(
-      db
-        .prepare(`
+    const movementBreakdown = (await db.queryAll(`
           SELECT transaction_type, COUNT(*) AS count, SUM(ABS(quantity_delta_scaled)) AS total_quantity_scaled
           FROM stock_transactions
           WHERE workspace_id = ? AND status = 'POSTED'
           GROUP BY transaction_type
-        `)
-        .all(wsId),
-    );
+        `, [wsId]));
 
-    const categoryStock = cloneRows(
-      db
-        .prepare(`
+    const categoryStock = (await db.queryAll(`
           SELECT c.name AS category_name, COALESCE(SUM(b.on_hand_quantity_scaled), 0) AS on_hand_scaled
           FROM categories c
           LEFT JOIN products p ON p.category_id = c.id
           LEFT JOIN inventory_balances b ON b.product_id = p.id
           WHERE c.workspace_id = ?
-          GROUP BY c.id
+          GROUP BY c.id, c.name
           ORDER BY on_hand_scaled DESC
-        `)
-        .all(wsId),
-    );
+        `, [wsId]));
 
     return reply.send({
       kpis: {
@@ -144,11 +117,11 @@ export function registerReportRoutes(app, { db, env }) {
     }
 
     const permission = rawType === 'audit' ? 'audit:read' : 'reports:read';
-    const ctx = resolveWorkspaceContext(request, db, env, { requireActive: false, permission });
+    const ctx = await resolveWorkspaceContext(request, db, env, { requireActive: false, permission });
     const wsId = ctx.workspace.id;
 
     if (rawType === 'balances') {
-      withTransaction(db, () => sweepExpiredReservations(db, wsId));
+      await db.transaction(async (db) => await sweepExpiredReservations(db, wsId));
     }
 
     const formatScaled = (scaled) => {
@@ -168,9 +141,7 @@ export function registerReportRoutes(app, { db, env }) {
 
     let csv = '';
     if (rawType === 'balances') {
-      const rows = cloneRows(
-        db
-          .prepare(`
+      const rows = (await db.queryAll(`
             SELECT p.sku, p.name AS product_name, l.code AS location_code, l.name AS location_name,
                    COALESCE(pb.batch_number, '') AS batch_number,
                    COALESCE(pb.expiry_date, '') AS expiry_date,
@@ -184,9 +155,7 @@ export function registerReportRoutes(app, { db, env }) {
             LEFT JOIN physical_batches pb ON pb.id = b.physical_batch_id
             WHERE b.workspace_id = ?
             ORDER BY p.sku ASC, l.code ASC
-          `)
-          .all(wsId),
-      );
+          `, [wsId]));
       csv = toCsv(
         ['SKU', 'Product', 'Location Code', 'Location Name', 'Batch', 'Expiry', 'On Hand', 'Reserved', 'Available', 'Unit', 'Updated At'],
         rows.map((r) => [
@@ -204,9 +173,7 @@ export function registerReportRoutes(app, { db, env }) {
         ]),
       );
     } else if (rawType === 'transactions') {
-      const rows = cloneRows(
-        db
-          .prepare(`
+      const rows = (await db.queryAll(`
             SELECT t.id, t.created_at, t.transaction_type, t.status, p.sku, p.name AS product_name,
                    l.code AS location_code, COALESCE(pb.batch_number, '') AS batch_number,
                    t.quantity_delta_scaled, u.code AS unit_code,
@@ -221,9 +188,7 @@ export function registerReportRoutes(app, { db, env }) {
             WHERE t.workspace_id = ?
             ORDER BY t.created_at DESC
             LIMIT 500
-          `)
-          .all(wsId),
-      );
+          `, [wsId]));
       csv = toCsv(
         ['Transaction ID', 'Timestamp', 'Type', 'Status', 'SKU', 'Product', 'Location', 'Batch', 'Quantity Delta', 'Unit', 'Actor', 'Notes'],
         rows.map((r) => [
@@ -242,9 +207,7 @@ export function registerReportRoutes(app, { db, env }) {
         ]),
       );
     } else {
-      const rows = cloneRows(
-        db
-          .prepare(`
+      const rows = (await db.queryAll(`
             SELECT a.id, a.created_at, a.action, a.entity_type, a.entity_id,
                    a.actor_role, COALESCE(u.email, a.actor_user_id) AS actor_email, a.summary
             FROM audit_logs a
@@ -252,9 +215,7 @@ export function registerReportRoutes(app, { db, env }) {
             WHERE a.workspace_id = ?
             ORDER BY a.created_at DESC
             LIMIT 500
-          `)
-          .all(wsId),
-      );
+          `, [wsId]));
       csv = toCsv(
         ['Audit ID', 'Timestamp', 'Action', 'Entity Type', 'Entity ID', 'Role', 'Actor', 'Summary'],
         rows.map((r) => [

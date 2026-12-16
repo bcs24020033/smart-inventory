@@ -1,10 +1,9 @@
 import { DomainError, validateFractionalPolicy } from '../domain/quantityMath.js';
 import { generateId } from '../security/crypto.js';
 import { recordAudit, createNotification } from '../security/rbac.js';
-import { cloneRow } from '../db/connection.js';
 import { sweepExpiredReservations, getOrCreateBalance } from './inventoryService.js';
 
-export function createTransfer(db, ctx, payload) {
+export async function createTransfer(db, ctx, payload) {
   const { productId, physicalBatchId, sourceLocationId, destinationLocationId, requestedQuantityScaled, notes } = payload;
   const qty = Number(requestedQuantityScaled);
   if (!productId || !sourceLocationId || !destinationLocationId || !Number.isSafeInteger(qty) || qty <= 0) {
@@ -13,14 +12,12 @@ export function createTransfer(db, ctx, payload) {
   if (sourceLocationId === destinationLocationId) {
     throw new DomainError(422, 'SAME_LOCATION', 'Source and destination locations must be distinct (OPEN-TR-01).');
   }
-  const product = cloneRow(
-    db.prepare('SELECT * FROM products WHERE id = ? AND workspace_id = ?').get(productId, ctx.workspace.id),
-  );
+  const product = (await db.queryOne('SELECT * FROM products WHERE id = ? AND workspace_id = ?', [productId, ctx.workspace.id]));
   if (!product || product.status === 'ARCHIVED') {
     throw new DomainError(404, 'PRODUCT_NOT_FOUND', 'Active product not found in this workspace.');
   }
-  const srcLoc = cloneRow(db.prepare('SELECT * FROM storage_locations WHERE id = ? AND workspace_id = ?').get(sourceLocationId, ctx.workspace.id));
-  const dstLoc = cloneRow(db.prepare('SELECT * FROM storage_locations WHERE id = ? AND workspace_id = ?').get(destinationLocationId, ctx.workspace.id));
+  const srcLoc = (await db.queryOne('SELECT * FROM storage_locations WHERE id = ? AND workspace_id = ?', [sourceLocationId, ctx.workspace.id]));
+  const dstLoc = (await db.queryOne('SELECT * FROM storage_locations WHERE id = ? AND workspace_id = ?', [destinationLocationId, ctx.workspace.id]));
   if (!srcLoc || !dstLoc) {
     throw new DomainError(404, 'LOCATION_NOT_FOUND', 'Source or destination location not found in this workspace.');
   }
@@ -29,9 +26,7 @@ export function createTransfer(db, ctx, payload) {
     if (!physicalBatchId) {
       throw new DomainError(422, 'BATCH_REQUIRED', 'Batch-tracked product transfer requires physicalBatchId (Group A).');
     }
-    batch = cloneRow(
-      db.prepare('SELECT * FROM physical_batches WHERE id = ? AND workspace_id = ? AND product_id = ?').get(physicalBatchId, ctx.workspace.id, product.id),
-    );
+    batch = (await db.queryOne('SELECT * FROM physical_batches WHERE id = ? AND workspace_id = ? AND product_id = ?', [physicalBatchId, ctx.workspace.id, product.id]));
     if (!batch) throw new DomainError(404, 'BATCH_NOT_FOUND', 'Batch not found for product.');
     if (batch.is_quarantined) {
       throw new DomainError(422, 'BATCH_QUARANTINED', 'Quarantined batch cannot be transferred (D05).');
@@ -51,7 +46,7 @@ export function createTransfer(db, ctx, payload) {
       ? payload.id.trim()
       : generateId('tr');
   const now = new Date().toISOString();
-  db.prepare(`
+  (await db.execute(`
     INSERT INTO stock_transfers (
       id, workspace_id, product_id, physical_batch_id,
       source_location_id, destination_location_id,
@@ -59,9 +54,9 @@ export function createTransfer(db, ctx, payload) {
       variance_quantity_scaled, status, notes, variance_reason,
       created_by_user_id, approved_by_user_id, version, created_at, updated_at
     ) VALUES (?, ?, ?, ?, ?, ?, ?, 0, 0, 0, 'REQUESTED', ?, NULL, ?, NULL, 1, ?, ?)
-  `).run(id, ctx.workspace.id, product.id, batch?.id || null, srcLoc.id, dstLoc.id, qty, String(notes || ''), ctx.user.id, now, now);
+  `, [id, ctx.workspace.id, product.id, batch?.id || null, srcLoc.id, dstLoc.id, qty, String(notes || ''), ctx.user.id, now, now]));
 
-  recordAudit(db, {
+  await recordAudit(db, {
     workspaceId: ctx.workspace.id,
     actorUserId: ctx.user.id,
     actorRole: ctx.role,
@@ -71,14 +66,12 @@ export function createTransfer(db, ctx, payload) {
     summary: `Requested transfer of ${qty / 1_000_000} ${product.sku} from ${srcLoc.code} to ${dstLoc.code}.`,
   });
 
-  return { transfer: cloneRow(db.prepare('SELECT * FROM stock_transfers WHERE id = ?').get(id)) };
+  return { transfer: (await db.queryOne('SELECT * FROM stock_transfers WHERE id = ?', [id])) };
 }
 
-export function shipTransfer(db, ctx, transferId, shipQuantityScaled) {
-  sweepExpiredReservations(db, ctx.workspace.id);
-  const tr = cloneRow(
-    db.prepare('SELECT * FROM stock_transfers WHERE id = ? AND workspace_id = ?').get(transferId, ctx.workspace.id),
-  );
+export async function shipTransfer(db, ctx, transferId, shipQuantityScaled) {
+  await sweepExpiredReservations(db, ctx.workspace.id);
+  const tr = (await db.queryOne('SELECT * FROM stock_transfers WHERE id = ? AND workspace_id = ?', [transferId, ctx.workspace.id]));
   if (!tr) throw new DomainError(404, 'TRANSFER_NOT_FOUND', 'Transfer not found.');
   if (!['REQUESTED', 'PARTIALLY_SHIPPED', 'PARTIALLY_RECEIVED'].includes(tr.status)) {
     throw new DomainError(409, 'INVALID_TRANSFER_STATE', `Cannot ship transfer in status ${tr.status}.`);
@@ -93,14 +86,10 @@ export function shipTransfer(db, ctx, transferId, shipQuantityScaled) {
     throw new DomainError(409, 'EXCEEDS_REQUESTED_QUANTITY', `Ship quantity (${qty}) exceeds remaining requested (${remainingToShip}).`);
   }
 
-  const product = cloneRow(db.prepare('SELECT * FROM products WHERE id = ?').get(tr.product_id));
+  const product = (await db.queryOne('SELECT * FROM products WHERE id = ?', [tr.product_id]));
   // FAUD-MED-02 / D05: Re-check batch quarantine status at shipment time
   if (tr.physical_batch_id) {
-    const batch = cloneRow(
-      db
-        .prepare('SELECT is_quarantined FROM physical_batches WHERE id = ? AND workspace_id = ?')
-        .get(tr.physical_batch_id, ctx.workspace.id),
-    );
+    const batch = (await db.queryOne('SELECT is_quarantined FROM physical_batches WHERE id = ? AND workspace_id = ?', [tr.physical_batch_id, ctx.workspace.id]));
     if (batch && batch.is_quarantined) {
       throw new DomainError(
         422,
@@ -115,7 +104,7 @@ export function shipTransfer(db, ctx, transferId, shipQuantityScaled) {
     maxDecimalPlaces: product.max_decimal_places,
   });
 
-  const srcBalance = getOrCreateBalance(db, ctx.workspace.id, tr.source_location_id, tr.product_id, tr.physical_batch_id);
+  const srcBalance = await getOrCreateBalance(db, ctx.workspace.id, tr.source_location_id, tr.product_id, tr.physical_batch_id);
   const available = srcBalance.on_hand_quantity_scaled - srcBalance.reserved_quantity_scaled;
   if (qty > available) {
     throw new DomainError(409, 'INSUFFICIENT_AVAILABLE_STOCK', `Source available stock (${available}) is insufficient to ship ${qty}.`);
@@ -126,27 +115,27 @@ export function shipTransfer(db, ctx, transferId, shipQuantityScaled) {
   const nextStatus = nextShipped === tr.requested_quantity_scaled ? 'IN_TRANSIT' : 'PARTIALLY_SHIPPED';
   const txId = generateId('tx');
 
-  db.prepare(`
+  (await db.execute(`
     UPDATE inventory_balances
     SET on_hand_quantity_scaled = on_hand_quantity_scaled - ?, version = version + 1, updated_at = ?
     WHERE id = ?
-  `).run(qty, now, srcBalance.id);
+  `, [qty, now, srcBalance.id]));
 
-  db.prepare(`
+  (await db.execute(`
     INSERT INTO stock_transactions (
       id, workspace_id, transaction_type, status, location_id, product_id, physical_batch_id,
       quantity_delta_scaled, original_quantity_scaled, unit_id, packaging_config_id,
       reason_code, notes, reference_id, created_by_user_id, approved_by_user_id, created_at, posted_at
     ) VALUES (?, ?, 'TRANSFER_OUT', 'POSTED', ?, ?, ?, ?, ?, ?, NULL, 'TRANSFER_SHIP', ?, ?, ?, NULL, ?, ?)
-  `).run(txId, ctx.workspace.id, tr.source_location_id, tr.product_id, tr.physical_batch_id, -qty, qty, product.base_unit_id, `Shipped for transfer ${tr.id}`, tr.id, ctx.user.id, now, now);
+  `, [txId, ctx.workspace.id, tr.source_location_id, tr.product_id, tr.physical_batch_id, -qty, qty, product.base_unit_id, `Shipped for transfer ${tr.id}`, tr.id, ctx.user.id, now, now]));
 
-  db.prepare(`
+  (await db.execute(`
     UPDATE stock_transfers
     SET shipped_quantity_scaled = ?, status = ?, version = version + 1, updated_at = ?
     WHERE id = ?
-  `).run(nextShipped, nextStatus, now, tr.id);
+  `, [nextShipped, nextStatus, now, tr.id]));
 
-  recordAudit(db, {
+  await recordAudit(db, {
     workspaceId: ctx.workspace.id,
     actorUserId: ctx.user.id,
     actorRole: ctx.role,
@@ -156,14 +145,12 @@ export function shipTransfer(db, ctx, transferId, shipQuantityScaled) {
     summary: `Shipped ${qty / 1_000_000} for transfer ${tr.id} (status=${nextStatus}).`,
   });
 
-  return { transfer: cloneRow(db.prepare('SELECT * FROM stock_transfers WHERE id = ?').get(tr.id)) };
+  return { transfer: (await db.queryOne('SELECT * FROM stock_transfers WHERE id = ?', [tr.id])) };
 }
 
-export function receiveTransfer(db, ctx, transferId, { receiveQuantityScaled, varianceQuantityScaled = 0, varianceReason = '' }) {
-  sweepExpiredReservations(db, ctx.workspace.id);
-  const tr = cloneRow(
-    db.prepare('SELECT * FROM stock_transfers WHERE id = ? AND workspace_id = ?').get(transferId, ctx.workspace.id),
-  );
+export async function receiveTransfer(db, ctx, transferId, { receiveQuantityScaled, varianceQuantityScaled = 0, varianceReason = '' }) {
+  await sweepExpiredReservations(db, ctx.workspace.id);
+  const tr = (await db.queryOne('SELECT * FROM stock_transfers WHERE id = ? AND workspace_id = ?', [transferId, ctx.workspace.id]));
   if (!tr) throw new DomainError(404, 'TRANSFER_NOT_FOUND', 'Transfer not found.');
   if (!['PARTIALLY_SHIPPED', 'IN_TRANSIT', 'PARTIALLY_RECEIVED'].includes(tr.status)) {
     throw new DomainError(409, 'INVALID_TRANSFER_STATE', `Cannot receive transfer in status ${tr.status}.`);
@@ -179,7 +166,7 @@ export function receiveTransfer(db, ctx, transferId, { receiveQuantityScaled, va
     throw new DomainError(409, 'EXCEEDS_IN_TRANSIT', `Receive + variance (${recvQty + varQty}) exceeds in-transit quantity (${inTransit}).`);
   }
 
-  const product = cloneRow(db.prepare('SELECT * FROM products WHERE id = ?').get(tr.product_id));
+  const product = (await db.queryOne('SELECT * FROM products WHERE id = ?', [tr.product_id]));
   if (recvQty > 0) {
     validateFractionalPolicy({
       scaledQuantity: recvQty,
@@ -197,20 +184,20 @@ export function receiveTransfer(db, ctx, transferId, { receiveQuantityScaled, va
 
   const now = new Date().toISOString();
   if (recvQty > 0) {
-    const dstBalance = getOrCreateBalance(db, ctx.workspace.id, tr.destination_location_id, tr.product_id, tr.physical_batch_id);
-    db.prepare(`
+    const dstBalance = await getOrCreateBalance(db, ctx.workspace.id, tr.destination_location_id, tr.product_id, tr.physical_batch_id);
+    (await db.execute(`
       UPDATE inventory_balances
       SET on_hand_quantity_scaled = on_hand_quantity_scaled + ?, version = version + 1, updated_at = ?
       WHERE id = ?
-    `).run(recvQty, now, dstBalance.id);
+    `, [recvQty, now, dstBalance.id]));
 
-    db.prepare(`
+    (await db.execute(`
       INSERT INTO stock_transactions (
         id, workspace_id, transaction_type, status, location_id, product_id, physical_batch_id,
         quantity_delta_scaled, original_quantity_scaled, unit_id, packaging_config_id,
         reason_code, notes, reference_id, created_by_user_id, approved_by_user_id, created_at, posted_at
       ) VALUES (?, ?, 'TRANSFER_IN', 'POSTED', ?, ?, ?, ?, ?, ?, NULL, 'TRANSFER_RECEIVE', ?, ?, ?, NULL, ?, ?)
-    `).run(generateId('tx'), ctx.workspace.id, tr.destination_location_id, tr.product_id, tr.physical_batch_id, recvQty, recvQty, product.base_unit_id, `Received for transfer ${tr.id}`, tr.id, ctx.user.id, now, now);
+    `, [generateId('tx'), ctx.workspace.id, tr.destination_location_id, tr.product_id, tr.physical_batch_id, recvQty, recvQty, product.base_unit_id, `Received for transfer ${tr.id}`, tr.id, ctx.user.id, now, now]));
   }
 
   const nextReceived = tr.received_quantity_scaled + recvQty;
@@ -220,7 +207,7 @@ export function receiveTransfer(db, ctx, transferId, { receiveQuantityScaled, va
   let nextStatus;
   if (varQty > 0) {
     nextStatus = 'VARIANCE_PENDING_APPROVAL';
-    createNotification(db, {
+    await createNotification(db, {
       workspaceId: ctx.workspace.id,
       type: 'TRANSFER_VARIANCE',
       severity: 'CRITICAL',
@@ -238,15 +225,15 @@ export function receiveTransfer(db, ctx, transferId, { receiveQuantityScaled, va
     nextStatus = 'PARTIALLY_RECEIVED';
   }
 
-  db.prepare(`
+  (await db.execute(`
     UPDATE stock_transfers
     SET received_quantity_scaled = ?, variance_quantity_scaled = ?,
         variance_reason = COALESCE(?, variance_reason),
         status = ?, version = version + 1, updated_at = ?
     WHERE id = ?
-  `).run(nextReceived, nextVariance, varQty > 0 ? String(varianceReason || 'Transit variance') : null, nextStatus, now, tr.id);
+  `, [nextReceived, nextVariance, varQty > 0 ? String(varianceReason || 'Transit variance') : null, nextStatus, now, tr.id]));
 
-  recordAudit(db, {
+  await recordAudit(db, {
     workspaceId: ctx.workspace.id,
     actorUserId: ctx.user.id,
     actorRole: ctx.role,
@@ -256,13 +243,11 @@ export function receiveTransfer(db, ctx, transferId, { receiveQuantityScaled, va
     summary: `Received ${recvQty / 1_000_000} (variance=${varQty / 1_000_000}) for transfer ${tr.id} -> ${nextStatus}.`,
   });
 
-  return { transfer: cloneRow(db.prepare('SELECT * FROM stock_transfers WHERE id = ?').get(tr.id)) };
+  return { transfer: (await db.queryOne('SELECT * FROM stock_transfers WHERE id = ?', [tr.id])) };
 }
 
-export function approveTransferVariance(db, ctx, transferId, notes = '') {
-  const tr = cloneRow(
-    db.prepare('SELECT * FROM stock_transfers WHERE id = ? AND workspace_id = ?').get(transferId, ctx.workspace.id),
-  );
+export async function approveTransferVariance(db, ctx, transferId, notes = '') {
+  const tr = (await db.queryOne('SELECT * FROM stock_transfers WHERE id = ? AND workspace_id = ?', [transferId, ctx.workspace.id]));
   if (!tr) throw new DomainError(404, 'TRANSFER_NOT_FOUND', 'Transfer not found.');
   if (tr.status !== 'VARIANCE_PENDING_APPROVAL') {
     throw new DomainError(409, 'INVALID_TRANSFER_STATE', 'Transfer does not have a pending variance.');
@@ -276,31 +261,26 @@ export function approveTransferVariance(db, ctx, transferId, notes = '') {
 
   // FAUD-HIGH-03 / D20 / OPEN-TR-07: Write immutable compensating TRANSFER_VARIANCE ledger row
   // so TRANSFER_OUT (-shipped) + TRANSFER_IN (+received) + TRANSFER_VARIANCE (+variance) = 0
-  const postedRow = db
-    .prepare(
-      `SELECT COALESCE(SUM(original_quantity_scaled), 0) AS total
+  const postedRow = (await db.queryOne(`SELECT COALESCE(SUM(original_quantity_scaled), 0) AS total
        FROM stock_transactions
-       WHERE workspace_id = ? AND reference_id = ? AND transaction_type = 'TRANSFER_VARIANCE' AND status = 'POSTED'`,
-    )
-    .get(ctx.workspace.id, tr.id);
+       WHERE workspace_id = ? AND reference_id = ? AND transaction_type = 'TRANSFER_VARIANCE' AND status = 'POSTED'`, [ctx.workspace.id, tr.id]));
   const alreadyPostedVar = Number(postedRow?.total || 0);
   const deltaVar = tr.variance_quantity_scaled - alreadyPostedVar;
 
   let varianceTransaction = null;
   if (deltaVar > 0) {
-    const product = cloneRow(db.prepare('SELECT * FROM products WHERE id = ?').get(tr.product_id));
+    const product = (await db.queryOne('SELECT * FROM products WHERE id = ?', [tr.product_id]));
     const varTxId = generateId('tx');
     const varianceNote = notes
       ? `${tr.variance_reason || 'Transit variance'} — ${notes}`
       : tr.variance_reason || `Approved transit variance for transfer ${tr.id}`;
-    db.prepare(`
+    (await db.execute(`
       INSERT INTO stock_transactions (
         id, workspace_id, transaction_type, status, location_id, product_id, physical_batch_id,
         quantity_delta_scaled, original_quantity_scaled, unit_id, packaging_config_id,
         reason_code, notes, reference_id, created_by_user_id, approved_by_user_id, created_at, posted_at
       ) VALUES (?, ?, 'TRANSFER_VARIANCE', 'POSTED', ?, ?, ?, ?, ?, ?, NULL, 'TRANSFER_VARIANCE', ?, ?, ?, ?, ?, ?)
-    `).run(
-      varTxId,
+    `, [varTxId,
       ctx.workspace.id,
       tr.destination_location_id,
       tr.product_id,
@@ -313,19 +293,18 @@ export function approveTransferVariance(db, ctx, transferId, notes = '') {
       ctx.user.id,
       ctx.user.id,
       now,
-      now,
-    );
-    varianceTransaction = cloneRow(db.prepare('SELECT * FROM stock_transactions WHERE id = ?').get(varTxId));
+      now,]));
+    varianceTransaction = (await db.queryOne('SELECT * FROM stock_transactions WHERE id = ?', [varTxId]));
   }
 
-  db.prepare(`
+  (await db.execute(`
     UPDATE stock_transfers
     SET status = ?, approved_by_user_id = ?, notes = CASE WHEN ? != '' THEN ? ELSE notes END,
         version = version + 1, updated_at = ?
     WHERE id = ?
-  `).run(nextStatus, ctx.user.id, notes, notes, now, tr.id);
+  `, [nextStatus, ctx.user.id, notes, notes, now, tr.id]));
 
-  recordAudit(db, {
+  await recordAudit(db, {
     workspaceId: ctx.workspace.id,
     actorUserId: ctx.user.id,
     actorRole: ctx.role,
@@ -336,7 +315,7 @@ export function approveTransferVariance(db, ctx, transferId, notes = '') {
   });
 
   return {
-    transfer: cloneRow(db.prepare('SELECT * FROM stock_transfers WHERE id = ?').get(tr.id)),
+    transfer: (await db.queryOne('SELECT * FROM stock_transfers WHERE id = ?', [tr.id])),
     varianceTransaction,
   };
 }

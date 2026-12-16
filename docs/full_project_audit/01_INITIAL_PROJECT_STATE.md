@@ -2,7 +2,7 @@
 ## 01. Initial Project State (Pre-Development Checkpoint)
 
 - **Audit Date:** `2026-12-12`
-- **Project Root:** `C:\Users\Ling\StudioProjects\smart_inventory`
+- **Project Root:** `<repo-root>`
 - **Git Repository Status:** `HAS_GIT = False` (non-Git directory; baseline preserved via SHA-256 registry & backup discipline)
 - **Prior Independent Mobile Audit Baseline:** `docs/mobile_app_independent_audit/01..09.md` (`28` findings: `4` CRITICAL, `9` HIGH, `8` MEDIUM, `3` LOW, `4` INFORMATIONAL; Verdict `C`)
 
@@ -25,12 +25,12 @@
 
 | Tool / Runtime | Verified Version / Path | Notes |
 | :--- | :--- | :--- |
-| **Flutter SDK** | `3.50.1` (`stable`, `2026-11-18`) | `C:\Users\Ling\Downloads\flutter\bin\flutter.bat` |
+| **Flutter SDK** | `3.50.1` (`stable`, `2026-11-18`) | `<FLUTTER_SDK>\bin\flutter.bat` |
 | **Dart SDK** | `3.14.0` (`DevTools 2.61.0`) | Included in Flutter SDK |
 | **Node.js / npm** | Node `v26.13.0` / npm `11.20.0` (`npm.cmd`) | Built-in `node:sqlite` (`DatabaseSync`), `node:crypto` (`scryptSync`), `node:test`; use `npm.cmd` on Windows PowerShell |
 | **Python** | `3.11.9` | Available for tooling/verification scripts |
 | **Java / JDK** | Java `27.0.1` (`2026-10-25`) | HotSpot 64-Bit Server VM |
-| **Android SDK & Emulators** | `C:\Users\Ling\AppData\Local\Android\Sdk` | Two AVDs installed: `Medium_Phone_API_37.0`, `Pixel_10_Pro_XL` (none currently booted) |
+| **Android SDK & Emulators** | `<ANDROID_SDK>` | Two AVDs installed: `Medium_Phone_API_37.0`, `Pixel_10_Pro_XL` (none currently booted) |
 | **Git** | `2.56.1.windows.1` | Installed globally; project directory is not a Git repo (`HAS_GIT = False`) |
 
 ---

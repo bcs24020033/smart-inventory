@@ -1,7 +1,7 @@
 # SMART INVENTORY — PROJECT PROGRESS & INDEPENDENT VERIFICATION LOG
 
 **Execution Date:** 2026-12-15  
-**Workspace:** `C:\Users\Ling\StudioProjects\smart_inventory`
+**Workspace:** `<repo-root>`
 
 ---
 

@@ -1,7 +1,7 @@
 # 10 — Final Project Status & Evidence-Based Acceptance Verdict
 
 - **Project:** Smart Inventory (Multi-Workspace, Multi-User, Offline-First Inventory & Expiration Tracker)
-- **Workspace Root:** `C:\Users\Ling\StudioProjects\smart_inventory`
+- **Workspace Root:** `<repo-root>`
 - **Assessment Date:** 2026-12-15
 - **Phase:** Phase 2 — Autonomous Finalization & Release Preparation (Complete)
 

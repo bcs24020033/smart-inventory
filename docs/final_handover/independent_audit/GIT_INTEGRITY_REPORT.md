@@ -1,7 +1,7 @@
 # Smart Inventory — Independent Git Integrity & Protected Baseline Report
 
 **Audit Date:** 2026-12-16  
-**Repository Path:** `C:\Users\Ling\StudioProjects\smart_inventory`  
+**Repository Path:** `<repo-root>`  
 **Verification Method:** Direct `git` CLI inspection + cryptographic SHA-256 hashing of protected files on disk.
 
 ---

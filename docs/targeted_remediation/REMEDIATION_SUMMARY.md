@@ -1,7 +1,7 @@
 # Smart Inventory — Targeted Defect Remediation Summary
 
 - **Mission Date:** 2026-12-16
-- **Project Root:** `C:\Users\Ling\StudioProjects\smart_inventory`
+- **Project Root:** `<repo-root>`
 - **Starting Baseline HEAD:** `74ed22bd697e4a723507c10784daeb5af4b47a3b` (`master`)
 - **Pre-Remediation Checkpoint:** Branch `backup/pre-remediation-74ed22b` & Tag `pre-remediation-baseline-20261216` -> `74ed22bd697e4a723507c10784daeb5af4b47a3b`
 - **Preserved Hold Baseline Tag:** `hold-baseline-20261216` -> `16a735d756c1c6220b3045bb8227807b686d59b8` (untouched)

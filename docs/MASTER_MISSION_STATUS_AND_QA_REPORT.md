@@ -1,7 +1,7 @@
 # Smart Inventory — Master Mission Status, QA & Handover Report
 
 **Generated:** 2026-12-11
-**Project Root:** `C:\Users\Ling\StudioProjects\smart_inventory`
+**Project Root:** `<repo-root>`
 **Mission Verdict:** **UNBLOCKED PHASES COMPLETED — FULL DELIVERY `BLOCKED` AT GATE-1**
 
 > **Strict Governance Compliance:** Zero `OPEN` business/schema decisions were assumed or silently resolved. Confirmed decisions `D01`–`D30`, `RBAC-01`–`03`, `CM-01`–`CM-08`, Lifecycle Axes, and all 7 historical Revision 12A.2 artifacts remain intact and unaltered.
@@ -43,8 +43,8 @@
 
 | Check | Command | Exit Code | Result |
 | --- | --- | --- | --- |
-| Static Analysis | `C:\Users\Ling\Downloads\flutter\bin\cache\dart-sdk\bin\dart.exe analyze` | `0` | **0 errors, 0 warnings** (15 pre-existing Flutter 3.50.1 `package:flutter/material.dart` info notices) |
-| Unit & Widget Tests | `$env:FLUTTER_SUPPRESS_ANALYTICS='true'; C:\Users\Ling\Downloads\flutter\bin\flutter.bat test --no-pub --no-version-check --reporter expanded` | `0` | **31 / 31 tests passed** (7 baseline + 24 new; 0 failed, 0 skipped) |
+| Static Analysis | `<FLUTTER_SDK>\bin\cache\dart-sdk\bin\dart.exe analyze` | `0` | **0 errors, 0 warnings** (15 pre-existing Flutter 3.50.1 `package:flutter/material.dart` info notices) |
+| Unit & Widget Tests | `$env:FLUTTER_SUPPRESS_ANALYTICS='true'; <FLUTTER_SDK>\bin\flutter.bat test --no-pub --no-version-check --reporter expanded` | `0` | **31 / 31 tests passed** (7 baseline + 24 new; 0 failed, 0 skipped) |
 | Revision Integrity | PowerShell SHA-256 & timestamp verification | `0` | `12a3_b_relationship_catalogue.md` verified (`DRAFT`); all 7 `12a2_*.md` untouched |
 
 ---
@@ -70,7 +70,7 @@
 1. **Resolve / Approve the 24 Tier-1 Structural `OPEN-*` Decisions** in `12a3_b_relationship_catalogue.md` §15.4/§16.2 (and approve promoting F2.1 from `DRAFT` to baseline so Phase F2.2 Drift tables/SQL DDL may begin).
 2. **Backend Architecture Selection:** Confirm runtime/framework (e.g., Node.js TypeScript + Express/Fastify/NestJS, Python FastAPI, Go, or Spring Boot), server database (e.g., PostgreSQL), and target directory path.
 3. **React Web Admin Selection:** Confirm target directory path and stack (e.g., Vite + React + TypeScript + Tailwind/MUI).
-4. **Android Gradle V3 Upgrade Approval:** Confirm whether to upgrade AGP/KGP/Gradle/JDK (`DEF-BUILD-01..03, 07`) after creating a backup and initializing Git in `C:\Users\Ling\StudioProjects\smart_inventory`.
+4. **Android Gradle V3 Upgrade Approval:** Confirm whether to upgrade AGP/KGP/Gradle/JDK (`DEF-BUILD-01..03, 07`) after creating a backup and initializing Git in `<repo-root>`.
 
 ---
 
@@ -78,9 +78,9 @@
 
 ```powershell
 # Static analysis (fast direct dart.exe invocation)
-C:\Users\Ling\Downloads\flutter\bin\cache\dart-sdk\bin\dart.exe analyze
+<FLUTTER_SDK>\bin\cache\dart-sdk\bin\dart.exe analyze
 
 # Full unit + widget test suite (31 tests)
 $env:FLUTTER_SUPPRESS_ANALYTICS = 'true'
-C:\Users\Ling\Downloads\flutter\bin\flutter.bat test --no-pub --no-version-check --reporter expanded
+<FLUTTER_SDK>\bin\flutter.bat test --no-pub --no-version-check --reporter expanded
 ```

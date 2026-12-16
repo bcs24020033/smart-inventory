@@ -17,24 +17,19 @@ import {
   GUEST_WORKSPACE_ID,
   recordAudit,
 } from '../security/rbac.js';
-import { cloneRow, cloneRows, withTransaction } from '../db/connection.js';
 import { ensureGuestDemoSeeded, ensureUnitsOfMeasureSeeded } from '../db/seed.js';
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const ADMIN_ELIGIBLE_ROLES = new Set(['OWNER', 'ADMIN', 'MANAGER']);
 
-function hasAdminBackendAccess(db, userId) {
-  const rows = cloneRows(
-    db
-      .prepare(`
+async function hasAdminBackendAccess(db, userId) {
+  const rows = (await db.queryAll(`
         SELECT m.role, cr.permissions_json
         FROM workspace_memberships m
         JOIN workspaces w ON w.id = m.workspace_id
         LEFT JOIN custom_roles cr ON cr.id = m.custom_role_id
         WHERE m.user_id = ? AND m.status = 'ACTIVE' AND w.status != 'DELETED'
-      `)
-      .all(userId),
-  );
+      `, [userId]));
   return rows.some((row) => {
     if (ADMIN_ELIGIBLE_ROLES.has(row.role)) return true;
     if (row.permissions_json) {
@@ -52,7 +47,7 @@ function hasAdminBackendAccess(db, userId) {
   });
 }
 
-function issueSessionTokens(db, env, user, { isGuest = false } = {}) {
+async function issueSessionTokens(db, env, user, { isGuest = false } = {}) {
   const guestFlag = Boolean(isGuest || user.id === GUEST_USER_ID);
   const sessionPrefix = env.sessionPrefix || 'rt';
   const refreshPrefix = env.refreshTokenPrefix || 'rft';
@@ -60,10 +55,10 @@ function issueSessionTokens(db, env, user, { isGuest = false } = {}) {
   const refreshToken = generateOpaqueToken(refreshPrefix);
   const now = new Date();
   const expiresAt = new Date(now.getTime() + env.refreshTokenTtlSeconds * 1000).toISOString();
-  db.prepare(`
+  (await db.execute(`
     INSERT INTO refresh_tokens (id, user_id, token_hash, expires_at, revoked_at, created_at)
     VALUES (?, ?, ?, ?, NULL, ?)
-  `).run(sessionId, user.id, sha256Hex(refreshToken), expiresAt, now.toISOString());
+  `, [sessionId, user.id, sha256Hex(refreshToken), expiresAt, now.toISOString()]));
 
   // SEC-01 + Architecture A: Bind JWT sid to persisted refresh_tokens.id and scope aud to service realm
   const accessToken = signJwt(
@@ -90,19 +85,15 @@ function issueSessionTokens(db, env, user, { isGuest = false } = {}) {
   };
 }
 
-function getUserWorkspaces(db, userId) {
-  return cloneRows(
-    db
-      .prepare(`
+async function getUserWorkspaces(db, userId) {
+  return (await db.queryAll(`
         SELECT w.id, w.name, w.description, w.status, w.version,
                m.role, m.custom_role_id, m.status AS membership_status
         FROM workspace_memberships m
         JOIN workspaces w ON w.id = m.workspace_id
         WHERE m.user_id = ? AND m.status = 'ACTIVE' AND w.status != 'DELETED'
         ORDER BY w.created_at ASC
-      `)
-      .all(userId),
-  );
+      `, [userId]));
 }
 
 export function registerAuthRoutes(app, { db, env }) {
@@ -120,15 +111,13 @@ export function registerAuthRoutes(app, { db, env }) {
       throw new DomainError(401, 'INVALID_CREDENTIALS', 'Invalid email or password.');
     }
 
-    const user = cloneRow(
-      db.prepare('SELECT * FROM users WHERE LOWER(email) = LOWER(?)').get(email),
-    );
+    const user = (await db.queryOne('SELECT * FROM users WHERE LOWER(email) = LOWER(?)', [email]));
     if (!user || !user.is_active || user.id === GUEST_USER_ID || !verifyPassword(password, user.password_hash)) {
       throw new DomainError(401, 'INVALID_CREDENTIALS', 'Invalid email or password.');
     }
 
     // Architecture A: Independent Admin Backend enforces admin/management membership eligibility at login
-    if (env.serviceRole === 'admin' && !hasAdminBackendAccess(db, user.id)) {
+    if (env.serviceRole === 'admin' && !await hasAdminBackendAccess(db, user.id)) {
       throw new DomainError(
         403,
         'ADMIN_ACCESS_REQUIRED',
@@ -136,8 +125,8 @@ export function registerAuthRoutes(app, { db, env }) {
       );
     }
 
-    const tokens = issueSessionTokens(db, env, user);
-    const workspaces = getUserWorkspaces(db, user.id);
+    const tokens = await issueSessionTokens(db, env, user);
+    const workspaces = await getUserWorkspaces(db, user.id);
 
     return reply.code(200).send({
       user: {
@@ -173,14 +162,12 @@ export function registerAuthRoutes(app, { db, env }) {
       throw new DomainError(400, 'PASSWORD_MISMATCH', 'Password and Confirm Password must match.');
     }
 
-    const existing = cloneRow(
-      db.prepare('SELECT id FROM users WHERE LOWER(email) = LOWER(?)').get(email),
-    );
+    const existing = (await db.queryOne('SELECT id FROM users WHERE LOWER(email) = LOWER(?)', [email]));
     if (existing) {
       throw new DomainError(409, 'EMAIL_EXISTS', 'An account with this email address already exists.');
     }
 
-    ensureUnitsOfMeasureSeeded(db);
+    await ensureUnitsOfMeasureSeeded(db);
 
     const now = new Date().toISOString();
     const userId = generateId('usr');
@@ -192,39 +179,39 @@ export function registerAuthRoutes(app, { db, env }) {
     const pwHash = hashPassword(password);
     const workspaceName = `${fullName}'s Workspace`;
 
-    withTransaction(db, () => {
-      db.prepare(`
+    await db.transaction(async (db) => {
+      (await db.execute(`
         INSERT INTO users (id, email, display_name, password_hash, is_active, created_at, updated_at)
         VALUES (?, ?, ?, ?, 1, ?, ?)
-      `).run(userId, email, fullName, pwHash, now, now);
+      `, [userId, email, fullName, pwHash, now, now]));
 
-      db.prepare(`
+      (await db.execute(`
         INSERT INTO workspaces (id, name, description, status, version, created_by_user_id, created_at, updated_at)
         VALUES (?, ?, ?, 'ACTIVE', 1, ?, ?, ?)
-      `).run(wsId, workspaceName, 'Personal Smart Inventory workspace', userId, now, now);
+      `, [wsId, workspaceName, 'Personal Smart Inventory workspace', userId, now, now]));
 
-      db.prepare(`
+      (await db.execute(`
         INSERT INTO workspace_memberships (id, workspace_id, user_id, role, custom_role_id, status, invited_by_user_id, created_at, updated_at)
         VALUES (?, ?, ?, 'OWNER', NULL, 'ACTIVE', ?, ?, ?)
-      `).run(memId, wsId, userId, userId, now, now);
+      `, [memId, wsId, userId, userId, now, now]));
 
       // Provision starter warehouse, location, and category so user can transact immediately
-      db.prepare(`
+      (await db.execute(`
         INSERT INTO warehouses (id, workspace_id, code, name, address, status, version, created_at, updated_at)
         VALUES (?, ?, 'WH-01', 'Main Warehouse', 'Primary Storage Facility', 'ACTIVE', 1, ?, ?)
-      `).run(whId, wsId, now, now);
+      `, [whId, wsId, now, now]));
 
-      db.prepare(`
+      (await db.execute(`
         INSERT INTO storage_locations (id, workspace_id, warehouse_id, code, name, zone, status, version, created_at, updated_at)
         VALUES (?, ?, ?, 'LOC-01', 'Primary Shelf', 'GENERAL', 'ACTIVE', 1, ?, ?)
-      `).run(locId, wsId, whId, now, now);
+      `, [locId, wsId, whId, now, now]));
 
-      db.prepare(`
+      (await db.execute(`
         INSERT INTO categories (id, workspace_id, name, description, status, version, created_at, updated_at)
         VALUES (?, ?, 'General Inventory', 'Default starter category', 'ACTIVE', 1, ?, ?)
-      `).run(catId, wsId, now, now);
+      `, [catId, wsId, now, now]));
 
-      recordAudit(db, {
+      await recordAudit(db, {
         workspaceId: wsId,
         actorUserId: userId,
         actorRole: 'OWNER',
@@ -234,7 +221,7 @@ export function registerAuthRoutes(app, { db, env }) {
         summary: `Registered user ${email} and provisioned starter workspace "${workspaceName}".`,
       });
 
-      createNotification(db, {
+      await createNotification(db, {
         workspaceId: wsId,
         type: 'SYSTEM_INFO',
         severity: 'INFO',
@@ -245,9 +232,9 @@ export function registerAuthRoutes(app, { db, env }) {
       });
     });
 
-    const user = cloneRow(db.prepare('SELECT id, email, display_name, is_active FROM users WHERE id = ?').get(userId));
-    const tokens = issueSessionTokens(db, env, user);
-    const workspaces = getUserWorkspaces(db, user.id);
+    const user = (await db.queryOne('SELECT id, email, display_name, is_active FROM users WHERE id = ?', [userId]));
+    const tokens = await issueSessionTokens(db, env, user);
+    const workspaces = await getUserWorkspaces(db, user.id);
 
     return reply.code(201).send({
       user: {
@@ -271,17 +258,15 @@ export function registerAuthRoutes(app, { db, env }) {
         'Guest Demo Mode is disabled in this environment.',
       );
     }
-    ensureGuestDemoSeeded(db);
+    await ensureGuestDemoSeeded(db);
 
-    const guestUser = cloneRow(
-      db.prepare('SELECT id, email, display_name, is_active FROM users WHERE id = ?').get(GUEST_USER_ID),
-    );
+    const guestUser = (await db.queryOne('SELECT id, email, display_name, is_active FROM users WHERE id = ?', [GUEST_USER_ID]));
     if (!guestUser || !guestUser.is_active) {
       throw new DomainError(503, 'GUEST_UNAVAILABLE', 'Guest demo environment is currently unavailable.');
     }
 
-    const tokens = issueSessionTokens(db, env, guestUser, { isGuest: true });
-    const workspaces = getUserWorkspaces(db, guestUser.id).filter(
+    const tokens = await issueSessionTokens(db, env, guestUser, { isGuest: true });
+    const workspaces = (await getUserWorkspaces(db, guestUser.id)).filter(
       (ws) => ws.id === GUEST_WORKSPACE_ID,
     );
 
@@ -309,9 +294,7 @@ export function registerAuthRoutes(app, { db, env }) {
       throw new DomainError(400, 'MISSING_REFRESH_TOKEN', 'refreshToken is required.');
     }
     const tokenHash = sha256Hex(refreshToken);
-    const stored = cloneRow(
-      db.prepare('SELECT * FROM refresh_tokens WHERE token_hash = ?').get(tokenHash),
-    );
+    const stored = (await db.queryOne('SELECT * FROM refresh_tokens WHERE token_hash = ?', [tokenHash]));
     if (!stored || stored.revoked_at || new Date(stored.expires_at).getTime() <= Date.now()) {
       throw new DomainError(401, 'INVALID_REFRESH_TOKEN', 'Refresh token is expired or revoked.');
     }
@@ -327,21 +310,17 @@ export function registerAuthRoutes(app, { db, env }) {
         'Refresh token was issued for a different backend service.',
       );
     }
-    const user = cloneRow(
-      db.prepare('SELECT id, email, display_name, is_active FROM users WHERE id = ?').get(stored.user_id),
-    );
+    const user = (await db.queryOne('SELECT id, email, display_name, is_active FROM users WHERE id = ?', [stored.user_id]));
     if (!user || !user.is_active) {
       throw new DomainError(401, 'USER_DISABLED', 'User account is disabled.');
     }
 
     // Rotate refresh token (revoke old session & paired access token, issue new)
-    db.prepare('UPDATE refresh_tokens SET revoked_at = ? WHERE id = ?').run(
-      new Date().toISOString(),
-      stored.id,
-    );
+    (await db.execute('UPDATE refresh_tokens SET revoked_at = ? WHERE id = ?', [new Date().toISOString(),
+      stored.id,]));
 
     const isGuest = user.id === GUEST_USER_ID;
-    const tokens = issueSessionTokens(db, env, user, { isGuest });
+    const tokens = await issueSessionTokens(db, env, user, { isGuest });
     return reply.code(200).send({
       user: {
         id: user.id,
@@ -358,13 +337,15 @@ export function registerAuthRoutes(app, { db, env }) {
     const refreshToken = String(request.body?.refreshToken || '').trim();
     if (refreshToken) {
       if (env.sessionPrefix && env.sessionPrefix !== 'rt') {
-        db.prepare(
+        await db.execute(
           'UPDATE refresh_tokens SET revoked_at = ? WHERE token_hash = ? AND id LIKE ? AND revoked_at IS NULL',
-        ).run(now, sha256Hex(refreshToken), `${env.sessionPrefix}_%`);
+          [now, sha256Hex(refreshToken), `${env.sessionPrefix}_%`],
+        );
       } else {
-        db.prepare(
+        await db.execute(
           'UPDATE refresh_tokens SET revoked_at = ? WHERE token_hash = ? AND revoked_at IS NULL',
-        ).run(now, sha256Hex(refreshToken));
+          [now, sha256Hex(refreshToken)],
+        );
       }
     }
     // SEC-01: Also revoke by Bearer access token sid even when refreshToken is omitted
@@ -374,17 +355,18 @@ export function registerAuthRoutes(app, { db, env }) {
       const payload = verifyJwt(token, env.jwtSecret);
       const audienceOk = !env.jwtAudience || !payload?.aud || payload.aud === env.jwtAudience;
       if (audienceOk && payload?.sub && typeof payload?.sid === 'string' && payload.sid.trim()) {
-        db.prepare(
+        await db.execute(
           'UPDATE refresh_tokens SET revoked_at = ? WHERE id = ? AND user_id = ? AND revoked_at IS NULL',
-        ).run(now, payload.sid, payload.sub);
+          [now, payload.sid, payload.sub],
+        );
       }
     }
     return reply.code(200).send({ ok: true });
   });
 
   app.get('/api/v1/auth/me', async (request, reply) => {
-    const user = authenticateRequest(request, db, env);
-    const workspaces = getUserWorkspaces(db, user.id);
+    const user = await authenticateRequest(request, db, env);
+    const workspaces = await getUserWorkspaces(db, user.id);
     return reply.code(200).send({
       user: {
         id: user.id,
@@ -397,7 +379,7 @@ export function registerAuthRoutes(app, { db, env }) {
   });
 
   app.post('/api/v1/auth/change-password', async (request, reply) => {
-    const authUser = authenticateRequest(request, db, env);
+    const authUser = await authenticateRequest(request, db, env);
     assertNotGuest(authUser);
     // SEC-04: Throttle password change attempts per user & IP
     checkLoginRateLimit(`change-pw:${authUser.id}:${request.ip}`, 10, 60_000);
@@ -421,27 +403,23 @@ export function registerAuthRoutes(app, { db, env }) {
       throw new DomainError(401, 'INVALID_CREDENTIALS', 'Current password is incorrect.');
     }
 
-    const userRow = cloneRow(db.prepare('SELECT * FROM users WHERE id = ?').get(authUser.id));
+    const userRow = (await db.queryOne('SELECT * FROM users WHERE id = ?', [authUser.id]));
     if (!userRow || !verifyPassword(currentPassword, userRow.password_hash)) {
       throw new DomainError(401, 'INVALID_CREDENTIALS', 'Current password is incorrect.');
     }
 
     const now = new Date().toISOString();
     const newHash = hashPassword(newPassword);
-    withTransaction(db, () => {
-      db.prepare('UPDATE users SET password_hash = ?, updated_at = ? WHERE id = ?').run(
-        newHash,
+    await db.transaction(async (db) => {
+      (await db.execute('UPDATE users SET password_hash = ?, updated_at = ? WHERE id = ?', [newHash,
         now,
-        userRow.id,
-      );
+        userRow.id,]));
       // Revoke all existing refresh tokens so prior sessions cannot silently refresh
-      db.prepare('UPDATE refresh_tokens SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL').run(
-        now,
-        userRow.id,
-      );
+      (await db.execute('UPDATE refresh_tokens SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL', [now,
+        userRow.id,]));
     });
 
-    const tokens = issueSessionTokens(db, env, userRow);
+    const tokens = await issueSessionTokens(db, env, userRow);
     return reply.code(200).send({
       ok: true,
       user: {

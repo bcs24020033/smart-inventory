@@ -1,6 +1,6 @@
 # 05 — React Web Admin Implementation Report
 
-**Directory:** `C:\Users\Ling\StudioProjects\smart_inventory\web_admin`  
+**Directory:** `<repo-root>\web_admin`  
 **Stack:** React 19, TypeScript 5.8, Vite 6.2, Vitest, Adaptive Liquid Glass CSS (Light & Dark Mode)  
 **Status:** **VERIFIED (`npm run build` PASS + Vitest 4/4 PASS + Live Cross-Platform HTTP Flows PASS)**
 

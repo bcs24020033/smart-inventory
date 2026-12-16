@@ -12,21 +12,21 @@
 
 ### Step 1 — Start Backend API
 ```powershell
-cd C:\Users\Ling\StudioProjects\smart_inventory\backend
+cd <repo-root>\backend
 node src/server.js
 ```
 Confirm health: `http://127.0.0.1:4000/api/v1/health` returns `200 OK`.
 
 ### Step 2 — Start React Web Admin
 ```powershell
-cd C:\Users\Ling\StudioProjects\smart_inventory\web_admin
+cd <repo-root>\web_admin
 npm run dev
 ```
 Open `http://localhost:5173`.
 
 ### Step 3 — Launch Flutter Mobile (Android Emulator)
 ```powershell
-cd C:\Users\Ling\StudioProjects\smart_inventory
+cd <repo-root>
 adb install -r build\app\outputs\flutter-apk\app-debug.apk
 adb shell am start -n com.smartinventory.smart_inventory/.MainActivity
 ```

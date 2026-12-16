@@ -1,7 +1,7 @@
 # Smart Inventory — Independent Audit Evidence Index
 
 **Audit Date/Time:** `2026-12-16 12:14–12:25 +08:00`  
-**Project Root:** `C:\Users\Ling\StudioProjects\smart_inventory`  
+**Project Root:** `<repo-root>`  
 **Git HEAD Verified:** `74ed22bd697e4a723507c10784daeb5af4b47a3b` (`74ed22b`)  
 **Hold Baseline Tag:** `hold-baseline-20261216` (tag object `88eb79b2580a30ff5fc3c84f561085b9d744bc82` → commit `16a735d756c1c6220b3045bb8227807b686d59b8`)  
 

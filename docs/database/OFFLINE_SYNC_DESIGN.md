@@ -2,11 +2,11 @@
 
 **Architecture:** Queue-Based Single-Worker FIFO Sync + Cursor-Based Incremental Pull  
 **Key Implementations:**
-- Mobile Engine: [offline_sync_engine.dart](file:///C:/Users/Ling/StudioProjects/smart_inventory/lib/services/offline_sync_engine.dart)
-- Mobile Scheduler & Invariants: [sync_queue_scheduler.dart](file:///C:/Users/Ling/StudioProjects/smart_inventory/lib/core/domain/sync_queue_scheduler.dart)
-- Mobile Drift Queue & Checkpoints: [smart_inventory_daos.dart](file:///C:/Users/Ling/StudioProjects/smart_inventory/lib/data/local/daos/smart_inventory_daos.dart), [drift_inventory_repository.dart](file:///C:/Users/Ling/StudioProjects/smart_inventory/lib/data/repositories/drift_inventory_repository.dart)
-- Backend Sync API: [syncRoutes.js](file:///C:/Users/Ling/StudioProjects/smart_inventory/backend/src/routes/syncRoutes.js)
-- Verification Suite: [cloud_offline_sync_database_test.dart](file:///C:/Users/Ling/StudioProjects/smart_inventory/test/cloud_offline_sync_database_test.dart)
+- Mobile Engine: [offline_sync_engine.dart](../../lib/services/offline_sync_engine.dart)
+- Mobile Scheduler & Invariants: [sync_queue_scheduler.dart](../../lib/core/domain/sync_queue_scheduler.dart)
+- Mobile Drift Queue & Checkpoints: [smart_inventory_daos.dart](../../lib/data/local/daos/smart_inventory_daos.dart), [drift_inventory_repository.dart](../../lib/data/repositories/drift_inventory_repository.dart)
+- Backend Sync API: [syncRoutes.js](../../backend/src/routes/syncRoutes.js)
+- Verification Suite: [cloud_offline_sync_database_test.dart](../../test/cloud_offline_sync_database_test.dart)
 
 ---
 

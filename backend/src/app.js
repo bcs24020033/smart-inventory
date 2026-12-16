@@ -3,7 +3,8 @@ import cors from '@fastify/cors';
 import multipart from '@fastify/multipart';
 import { loadEnv } from './config/env.js';
 import { CONFIRMED_POLICY, PROVISIONAL_TIER2_POLICY } from './config/policy.js';
-import { openDatabase } from './db/connection.js';
+import { createDatabaseAdapter } from './db/databaseAdapter.js';
+import { runPostgresMigrations } from './db/migrationRunner.js';
 import { initSchema } from './db/schema.js';
 import { seedDatabase } from './db/seed.js';
 import { DomainError } from './domain/quantityMath.js';
@@ -21,10 +22,14 @@ import { registerUploadRoutes } from './routes/uploadRoutes.js';
 
 async function buildServiceApp(serviceRole, envOverrides = {}) {
   const env = loadEnv({ ...envOverrides, serviceRole });
-  const db = openDatabase(env.dbPath);
-  initSchema(db);
+  const db = createDatabaseAdapter(env);
+  if (db.dialect === 'sqlite') {
+    initSchema(db.raw);
+  } else if (db.dialect === 'postgres' && env.autoMigrate) {
+    await runPostgresMigrations(db);
+  }
   if (env.seedDemo) {
-    seedDatabase(db);
+    await seedDatabase(db);
   }
 
   const app = Fastify({
@@ -67,13 +72,24 @@ async function buildServiceApp(serviceRole, envOverrides = {}) {
       });
     }
     const msg = String(err?.message || '');
-    if (msg.includes('UNIQUE constraint failed')) {
+    const pgCode = String(err?.code || '');
+    if (
+      msg.includes('UNIQUE constraint failed') ||
+      pgCode === '23505' ||
+      msg.includes('duplicate key value violates unique constraint')
+    ) {
       return reply.code(409).send({
         error: 'DUPLICATE_RECORD',
         message: 'A record with the same unique key already exists in this scope.',
       });
     }
-    if (msg.includes('CHECK constraint failed') || msg.includes('FOREIGN KEY constraint failed')) {
+    if (
+      msg.includes('CHECK constraint failed') ||
+      msg.includes('FOREIGN KEY constraint failed') ||
+      pgCode === '23503' ||
+      pgCode === '23514' ||
+      pgCode === '22P02'
+    ) {
       return reply.code(422).send({
         error: 'CONSTRAINT_VIOLATION',
         message: 'Operation violates a relational or domain integrity constraint.',
@@ -110,7 +126,7 @@ async function buildServiceApp(serviceRole, envOverrides = {}) {
     service: serviceName,
     architecture: 'ARCHITECTURE_A',
     architectureRole,
-    dbDriver: env.dbDriver,
+    dbDriver: db.dialect,
     authAudience: env.jwtAudience,
     timestamp: new Date().toISOString(),
     confirmedPolicy: CONFIRMED_POLICY,
@@ -151,10 +167,12 @@ async function buildServiceApp(serviceRole, envOverrides = {}) {
   }
 
   app.addHook('onClose', async () => {
-    try {
-      db.close();
-    } catch {
-      // already closed
+    if (!env.dbAdapter) {
+      try {
+        await db.close();
+      } catch {
+        // already closed
+      }
     }
   });
 

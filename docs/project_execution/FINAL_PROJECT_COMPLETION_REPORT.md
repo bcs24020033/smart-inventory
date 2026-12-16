@@ -1,6 +1,6 @@
 # Smart Inventory — Final Project Completion Report
 
-**Project Root:** `C:\Users\Ling\StudioProjects\smart_inventory`  
+**Project Root:** `<repo-root>`  
 **Execution Directive:** Research-First Autonomous Full Project Development  
 **Final Verdict:** **COMPLETE & VERIFIED ACROSS ALL 3 TIERS (FLUTTER DRIFT F2.2 HONESTLY GATED ON F2.1 HUMAN SIGN-OFF)**
 

@@ -31,7 +31,7 @@ All 4 accounts are automatically seeded on first backend startup with per-user s
 
 ### Step 1: Start Backend REST API & Central SQLite Database
 ```powershell
-cd C:\Users\Ling\StudioProjects\smart_inventory\backend
+cd <repo-root>\backend
 npm ci
 npm start
 ```
@@ -39,7 +39,7 @@ The server listens on `http://0.0.0.0:4000` (API base: `http://localhost:4000/ap
 
 ### Step 2: Start React Web Admin Console
 ```powershell
-cd C:\Users\Ling\StudioProjects\smart_inventory\web_admin
+cd <repo-root>\web_admin
 npm ci
 npm run dev
 ```
@@ -48,7 +48,7 @@ Open **`http://localhost:5173`**. Log in with `owner@smartinventory.app` / `Smar
 ### Step 3: Run or Build the Flutter Android App
 - **Run on Android Emulator:**
   ```powershell
-  cd C:\Users\Ling\StudioProjects\smart_inventory
+  cd <repo-root>
   flutter run
   ```
   The app defaults to `http://10.0.2.2:4000/api/v1` (Android emulator host loopback to your PC's port 4000).

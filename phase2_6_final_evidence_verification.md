@@ -16,7 +16,7 @@ This sixth read-only investigation completes the final evidence verification for
 
 ## 1. Verified Flutter SDK Line References
 
-Extracted directly from local Flutter 3.50.1 SDK files (`C:\Users\Ling\Downloads\flutter`):
+Extracted directly from local Flutter 3.50.1 SDK files (`<FLUTTER_SDK>`):
 
 | Constant Name | Exact Value | Exact File Path | Line Number |
 | :--- | :---: | :--- | :---: |
@@ -47,9 +47,9 @@ Extracted directly from local Flutter 3.50.1 SDK files (`C:\Users\Ling\Downloads
 ## 3. SQLite AAR Verification (`sqlite3_flutter_libs 0.5.42`)
 
 * **Local AAR Artifact Location:** Cached in Gradle's global dependency store:  
-  `C:\Users\Ling\.gradle\caches\modules-2\files-2.1\eu.simonbinder\sqlite3-native-library\3.52.0\17ce197cd3ff05fe29fe07d929153736dc17abc6\sqlite3-native-library-3.52.0.aar`
+  `<GRADLE_HOME>\caches\modules-2\files-2.1\eu.simonbinder\sqlite3-native-library\3.52.0\17ce197cd3ff05fe29fe07d929153736dc17abc6\sqlite3-native-library-3.52.0.aar`
 * **Transformed AAR Content Inspection:** Inspected Gradle transform cache:  
-  `C:\Users\Ling\.gradle\caches\9.3.1\transforms\649780bf1675dfc942a283a3e7368f6a\workspace\transformed\sqlite3-native-library-3.52.0\jni\`
+  `<GRADLE_HOME>\caches\9.3.1\transforms\649780bf1675dfc942a283a3e7368f6a\workspace\transformed\sqlite3-native-library-3.52.0\jni\`
 * **Verified Native Shared Libraries (`.so`):**
   * `arm64-v8a/libsqlite3.so`
   * `armeabi-v7a/libsqlite3.so`

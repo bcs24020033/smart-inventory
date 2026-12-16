@@ -61,7 +61,7 @@ Smart Inventory is a **Multi-Workspace, Multi-User, Offline-First** inventory an
 ## 4. Preserved Project Structure & Artifacts
 
 ```text
-C:\Users\Ling\StudioProjects\smart_inventory\
+<repo-root>\
 ├── android/
 │   ├── app/
 │   │   ├── build.gradle.kts                     # App ID com.smartinventory.smart_inventory, JVM 17
