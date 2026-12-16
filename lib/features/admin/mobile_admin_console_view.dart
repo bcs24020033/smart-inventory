@@ -341,45 +341,78 @@ class _AdminOverviewTab extends StatelessWidget {
             ),
           )
         else
-          Wrap(
-            spacing: AppSpacing.sm,
-            runSpacing: AppSpacing.sm,
-            children: [
-              _AdminKpiTile(
-                label: 'Products (SKUs)',
-                value: '${kpis['totalProducts'] ?? adminVm.products.length}',
-                icon: Icons.category_outlined,
-              ),
-              _AdminKpiTile(
-                label: 'Warehouses',
-                value: '${adminVm.warehouses.length}',
-                icon: Icons.warehouse_outlined,
-              ),
-              _AdminKpiTile(
-                label: 'Expiring Soon',
-                value: '${kpis['expiringSoonBatches'] ?? 0}',
-                icon: Icons.schedule_rounded,
-                highlightWarning: (kpis['expiringSoonBatches'] ?? 0) > 0,
-              ),
-              _AdminKpiTile(
-                label: 'Expired Batches',
-                value: '${kpis['expiredBatches'] ?? 0}',
-                icon: Icons.warning_amber_rounded,
-                highlightWarning: (kpis['expiredBatches'] ?? 0) > 0,
-              ),
-              if (isOwnerOrAdmin) ...[
-                _AdminKpiTile(
-                  label: 'Active Members',
-                  value: '${gov['activeMembers'] ?? adminVm.members.length}',
-                  icon: Icons.group_outlined,
-                ),
-                _AdminKpiTile(
-                  label: 'Audit Events',
-                  value: '${gov['auditLogCount'] ?? adminVm.auditLogs.length}',
-                  icon: Icons.history_edu_outlined,
-                ),
-              ],
-            ],
+          Builder(
+            builder: (context) {
+              final rawExpiring = adminVm.dashboard['expiringBatches'];
+              final todayUtc = DateTime.now().toUtc();
+              final todayStr = todayUtc.toIso8601String().substring(0, 10);
+              var expiredCount = 0;
+              var expiringSoonCount = 0;
+              if (rawExpiring is List) {
+                for (final item in rawExpiring.whereType<Map>()) {
+                  final exp = item['expiry_date']?.toString() ?? '';
+                  if (exp.isNotEmpty && exp.compareTo(todayStr) < 0) {
+                    expiredCount++;
+                  } else if (exp.isNotEmpty) {
+                    expiringSoonCount++;
+                  }
+                }
+              } else {
+                expiringSoonCount =
+                    (kpis['expiringBatchCount'] as num?)?.toInt() ?? 0;
+              }
+              final lowStockCount =
+                  (kpis['lowStockCount'] as num?)?.toInt() ?? 0;
+              return Wrap(
+                spacing: AppSpacing.sm,
+                runSpacing: AppSpacing.sm,
+                children: [
+                  _AdminKpiTile(
+                    label: 'Products (SKUs)',
+                    value: '${kpis['totalProducts'] ?? adminVm.products.length}',
+                    icon: Icons.category_outlined,
+                  ),
+                  _AdminKpiTile(
+                    label: 'Warehouses',
+                    value:
+                        '${kpis['totalWarehouses'] ?? adminVm.warehouses.length}',
+                    icon: Icons.warehouse_outlined,
+                  ),
+                  _AdminKpiTile(
+                    label: 'Low Stock',
+                    value: '$lowStockCount',
+                    icon: Icons.inventory_outlined,
+                    highlightWarning: lowStockCount > 0,
+                  ),
+                  _AdminKpiTile(
+                    label: 'Expiring Soon',
+                    value: '$expiringSoonCount',
+                    icon: Icons.schedule_rounded,
+                    highlightWarning: expiringSoonCount > 0,
+                  ),
+                  _AdminKpiTile(
+                    label: 'Expired Batches',
+                    value: '$expiredCount',
+                    icon: Icons.warning_amber_rounded,
+                    highlightWarning: expiredCount > 0,
+                  ),
+                  if (isOwnerOrAdmin) ...[
+                    _AdminKpiTile(
+                      label: 'Active Members',
+                      value:
+                          '${gov['activeMembers'] ?? adminVm.members.length}',
+                      icon: Icons.group_outlined,
+                    ),
+                    _AdminKpiTile(
+                      label: 'Audit Events',
+                      value:
+                          '${gov['auditLogCount'] ?? adminVm.auditLogs.length}',
+                      icon: Icons.history_edu_outlined,
+                    ),
+                  ],
+                ],
+              );
+            },
           ),
       ],
     );
@@ -622,7 +655,7 @@ class _AdminInventoryAndCatalogTabState
                           ),
                           StatusChip(
                             label:
-                                'Avail: ${((num.tryParse('${b['available_scaled'] ?? 0}') ?? 0) / 1000000).toStringAsFixed(2)}',
+                                'Avail: ${((num.tryParse('${b['available_quantity_scaled'] ?? b['on_hand_quantity_scaled'] ?? 0}') ?? 0) / 1000000).toStringAsFixed(2)} ${b['base_unit_code'] ?? ''}'.trim(),
                             type: StatusChipType.info,
                           ),
                         ],
@@ -669,7 +702,7 @@ class _AdminInventoryAndCatalogTabState
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
                                 Text(
-                                  'Lot ${b['lot_number'] ?? b['id']}',
+                                  'Lot ${b['batch_number'] ?? b['lot_number'] ?? b['id']}',
                                   style: Theme.of(context).textTheme.titleSmall,
                                 ),
                                 Text(
@@ -724,7 +757,8 @@ class _AdminInventoryAndCatalogTabState
                         ),
                       ),
                       StatusChip(
-                        label: p['is_expirable'] == 1 || p['is_expirable'] == true
+                        label: p['batch_tracking_enabled'] == 1 ||
+                                p['batch_tracking_enabled'] == true
                             ? 'FEFO'
                             : 'STD',
                         type: StatusChipType.info,

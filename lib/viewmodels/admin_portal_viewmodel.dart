@@ -31,6 +31,7 @@ class AdminPortalViewModel extends ChangeNotifier {
   List<Map<String, dynamic>> _customRoles = const [];
   List<Map<String, dynamic>> _auditLogs = const [];
   List<Map<String, dynamic>> _uoms = const [];
+  List<Map<String, dynamic>> _categories = const [];
 
   AdminPortalViewModel({HttpRestApiService? adminHttpApi})
     : _adminHttpApi = adminHttpApi;
@@ -51,6 +52,7 @@ class AdminPortalViewModel extends ChangeNotifier {
   List<Map<String, dynamic>> get customRoles => _customRoles;
   List<Map<String, dynamic>> get auditLogs => _auditLogs;
   List<Map<String, dynamic>> get uoms => _uoms;
+  List<Map<String, dynamic>> get categories => _categories;
 
   void clearMessages() {
     _errorMessage = null;
@@ -73,6 +75,8 @@ class AdminPortalViewModel extends ChangeNotifier {
       _members = const [];
       _customRoles = const [];
       _auditLogs = const [];
+      _uoms = const [];
+      _categories = const [];
       _errorMessage = null;
       notifyListeners();
       return;
@@ -99,17 +103,21 @@ class AdminPortalViewModel extends ChangeNotifier {
 
       final results = await Future.wait([
         api.get(workspaceId: wsId, path: '/inventory/balances'),
-        api.get(workspaceId: wsId, path: '/inventory/batches'),
-        api.get(workspaceId: wsId, path: '/catalog/products'),
-        api.get(workspaceId: wsId, path: '/catalog/warehouses'),
-        api.get(workspaceId: wsId, path: '/catalog/uoms'),
+        api.get(workspaceId: wsId, path: '/batches'),
+        api.get(workspaceId: wsId, path: '/products'),
+        api.get(workspaceId: wsId, path: '/warehouses'),
+        api.get(workspaceId: wsId, path: '/units'),
+        api.get(workspaceId: wsId, path: '/categories'),
       ]);
 
       _balances = _extractList(results[0], 'balances');
       _batches = _extractList(results[1], 'batches');
       _products = _extractList(results[2], 'products');
       _warehouses = _extractList(results[3], 'warehouses');
-      _uoms = _extractList(results[4], 'uoms');
+      _uoms = _extractList(results[4], 'units')
+          .where((u) => '${u['dimension'] ?? ''}'.toUpperCase() != 'PACKAGING')
+          .toList(growable: false);
+      _categories = _extractList(results[5], 'categories');
 
       // Governance & Audit endpoints (OWNER / ADMIN / audit:read — backend enforces 403)
       if (canReadGovernance) {
@@ -167,10 +175,14 @@ class AdminPortalViewModel extends ChangeNotifier {
     if (wsId == null || api == null) return 'Admin backend not connected.';
     try {
       await api.postJson(
-        path: '/catalog/warehouses',
+        path: '/warehouses',
         workspaceId: wsId,
         requireAuth: true,
-        body: {'code': code.trim(), 'name': name.trim(), 'address': address.trim()},
+        body: {
+          'code': code.trim(),
+          'name': name.trim(),
+          'address': address.trim(),
+        },
       );
       _statusMessage = 'Warehouse "$name" created on Admin Backend.';
       await refreshAll();
@@ -184,21 +196,45 @@ class AdminPortalViewModel extends ChangeNotifier {
     required String sku,
     required String name,
     required String baseUnitId,
+    String? categoryId,
     bool isExpirable = true,
   }) async {
     final wsId = _workspaceId;
     final api = _adminHttpApi;
     if (wsId == null || api == null) return 'Admin backend not connected.';
+    var resolvedCategoryId =
+        categoryId ??
+        (_categories.isNotEmpty ? _categories.first['id'] as String? : null);
+    if (resolvedCategoryId == null || resolvedCategoryId.isEmpty) {
+      try {
+        final createdCat = await api.postJson(
+          path: '/categories',
+          workspaceId: wsId,
+          requireAuth: true,
+          body: const {'name': 'General'},
+        );
+        final catMap = createdCat['category'];
+        if (catMap is Map && catMap['id'] is String) {
+          resolvedCategoryId = catMap['id'] as String;
+        }
+      } catch (e) {
+        return formatUserError(e);
+      }
+    }
+    if (resolvedCategoryId == null || resolvedCategoryId.isEmpty) {
+      return 'A product category is required before creating products.';
+    }
     try {
       await api.postJson(
-        path: '/catalog/products',
+        path: '/products',
         workspaceId: wsId,
         requireAuth: true,
         body: {
           'sku': sku.trim(),
           'name': name.trim(),
+          'categoryId': resolvedCategoryId,
           'baseUnitId': baseUnitId,
-          'isExpirable': isExpirable,
+          'batchTrackingEnabled': isExpirable,
         },
       );
       _statusMessage = 'Product "$sku" created on Admin Backend.';

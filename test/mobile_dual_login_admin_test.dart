@@ -1,3 +1,6 @@
+import 'dart:convert';
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
@@ -6,7 +9,9 @@ import 'package:smart_inventory/data/repositories/in_memory_inventory_repository
 import 'package:smart_inventory/main.dart';
 import 'package:smart_inventory/services/api_exceptions.dart';
 import 'package:smart_inventory/services/auth_service_impl.dart';
+import 'package:smart_inventory/services/http_rest_api_service.dart';
 import 'package:smart_inventory/services/service_contracts.dart';
+import 'package:smart_inventory/viewmodels/admin_portal_viewmodel.dart';
 import 'package:smart_inventory/viewmodels/sync_viewmodel.dart';
 
 void main() {
@@ -171,6 +176,144 @@ void main() {
           await storage.read(SyncViewModel.adminApiBaseUrlStorageKey),
           'http://192.168.1.25:4001/api/v1',
         );
+      },
+    );
+
+    test(
+      'QA-DEF-001 Regression: AdminPortalViewModel calls exact backend REST routes (/batches, /products, /warehouses, /units, /categories) & includes categoryId on createProduct',
+      () async {
+        // TestWidgetsFlutterBinding overrides HttpOverrides.global to return
+        // HTTP 400 for all HttpClient requests; temporarily bypass it so our
+        // local loopback HttpServer verifies exact wire paths & payloads.
+        final previousOverrides = HttpOverrides.current;
+        HttpOverrides.global = null;
+        addTearDown(() {
+          HttpOverrides.global = previousOverrides;
+        });
+
+        final seenRequests = <String>[];
+        Map<String, dynamic>? createdProductBody;
+
+        final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+        addTearDown(() => server.close(force: true));
+
+        server.listen((req) async {
+          final key = '${req.method} ${req.uri.path}';
+          seenRequests.add(key);
+          req.response.headers.contentType = ContentType.json;
+
+          if (key == 'GET /api/v1/reports/dashboard') {
+            req.response.write(jsonEncode({
+              'kpis': {
+                'totalProducts': 1,
+                'totalWarehouses': 1,
+                'lowStockCount': 0,
+                'expiringBatchCount': 1,
+              },
+              'expiringBatches': [
+                {'batch_number': 'LOT-QA-EXP', 'expiry_date': '2020-01-01'},
+              ],
+            }));
+          } else if (key == 'GET /api/v1/inventory/balances') {
+            req.response.write(jsonEncode({
+              'balances': [
+                {
+                  'product_name': 'QA Vial',
+                  'sku': 'QA-01',
+                  'available_quantity_scaled': 42000000,
+                  'base_unit_code': 'EA',
+                },
+              ],
+            }));
+          } else if (key == 'GET /api/v1/batches') {
+            req.response.write(jsonEncode({
+              'batches': [
+                {'id': 'b1', 'batch_number': 'LOT-QA-EXP', 'expiry_date': '2020-01-01'},
+              ],
+            }));
+          } else if (key == 'GET /api/v1/products') {
+            req.response.write(jsonEncode({
+              'products': [
+                {'id': 'p1', 'sku': 'QA-01', 'name': 'QA Vial', 'batch_tracking_enabled': 1},
+              ],
+            }));
+          } else if (key == 'GET /api/v1/warehouses') {
+            req.response.write(jsonEncode({
+              'warehouses': [
+                {'id': 'w1', 'code': 'WH-01', 'name': 'Main Vault'},
+              ],
+            }));
+          } else if (key == 'GET /api/v1/units') {
+            req.response.write(jsonEncode({
+              'units': [
+                {'id': 'uom_ea', 'code': 'EA', 'dimension': 'COUNT'},
+                {'id': 'uom_box', 'code': 'BOX', 'dimension': 'PACKAGING'},
+              ],
+            }));
+          } else if (key == 'GET /api/v1/categories') {
+            req.response.write(jsonEncode({
+              'categories': [
+                {'id': 'cat_1', 'name': 'Consumables'},
+              ],
+            }));
+          } else if (key == 'GET /api/v1/admin/overview') {
+            req.response.write(jsonEncode({
+              'governance': {'activeMembers': 3, 'auditLogCount': 9},
+            }));
+          } else if (key == 'GET /api/v1/workspaces/ws_qa/members') {
+            req.response.write(jsonEncode({'members': []}));
+          } else if (key == 'GET /api/v1/workspaces/ws_qa/custom-roles') {
+            req.response.write(jsonEncode({'customRoles': []}));
+          } else if (key == 'GET /api/v1/audit-logs') {
+            req.response.write(jsonEncode({'auditLogs': []}));
+          } else if (key == 'POST /api/v1/products') {
+            final raw = await utf8.decoder.bind(req).join();
+            createdProductBody = jsonDecode(raw) as Map<String, dynamic>;
+            req.response.statusCode = 201;
+            req.response.write(jsonEncode({'product': {'id': 'p2'}}));
+          } else {
+            req.response.statusCode = 404;
+            req.response.write(jsonEncode({'error': 'NOT_FOUND', 'path': key}));
+          }
+          await req.response.close();
+        });
+
+        final api = HttpRestApiService(
+          baseUri: Uri.parse('http://127.0.0.1:${server.port}/api/v1'),
+          bearerTokenProvider: () async => 'test_admin_jwt',
+        );
+        addTearDown(api.close);
+
+        final vm = AdminPortalViewModel(adminHttpApi: api);
+        await vm.bindWorkspace('ws_qa', canReadGovernance: true);
+
+        expect(vm.errorMessage, isNull);
+        expect(vm.balances.length, 1);
+        expect(vm.batches.length, 1);
+        expect(vm.products.length, 1);
+        expect(vm.warehouses.length, 1);
+        expect(vm.uoms.length, 1); // PACKAGING unit filtered out
+        expect(vm.uoms.first['id'], 'uom_ea');
+        expect(vm.categories.first['id'], 'cat_1');
+        expect(seenRequests, containsAll([
+          'GET /api/v1/reports/dashboard',
+          'GET /api/v1/inventory/balances',
+          'GET /api/v1/batches',
+          'GET /api/v1/products',
+          'GET /api/v1/warehouses',
+          'GET /api/v1/units',
+          'GET /api/v1/categories',
+        ]));
+
+        final createErr = await vm.createProduct(
+          sku: 'QA-NEW-01',
+          name: 'New QA Reagent',
+          baseUnitId: 'uom_ea',
+          isExpirable: true,
+        );
+        expect(createErr, isNull);
+        expect(createdProductBody?['categoryId'], 'cat_1');
+        expect(createdProductBody?['batchTrackingEnabled'], isTrue);
       },
     );
   });
