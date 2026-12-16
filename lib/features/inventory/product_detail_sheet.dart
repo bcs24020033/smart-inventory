@@ -25,7 +25,7 @@ Future<void> showProductDetailSheet(
   await showGlassBottomSheet<void>(
     context: context,
     builder: (ctx) => DraggableScrollableSheet(
-      initialChildSize: 0.78,
+      initialChildSize: 0.85,
       minChildSize: 0.5,
       maxChildSize: 0.94,
       expand: false,
