@@ -7,12 +7,29 @@ import {
   sha256Hex,
   generateId,
 } from '../security/crypto.js';
-import { authenticateRequest, checkLoginRateLimit } from '../security/rbac.js';
+import {
+  authenticateRequest,
+  assertNotGuest,
+  checkLoginRateLimit,
+  createNotification,
+  GUEST_USER_ID,
+  GUEST_WORKSPACE_ID,
+  recordAudit,
+} from '../security/rbac.js';
 import { cloneRow, cloneRows, withTransaction } from '../db/connection.js';
+import { ensureGuestDemoSeeded, ensureUnitsOfMeasureSeeded } from '../db/seed.js';
 
-function issueSessionTokens(db, env, user) {
+const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+function issueSessionTokens(db, env, user, { isGuest = false } = {}) {
+  const guestFlag = Boolean(isGuest || user.id === GUEST_USER_ID);
   const accessToken = signJwt(
-    { sub: user.id, email: user.email, name: user.display_name },
+    {
+      sub: user.id,
+      email: user.email,
+      name: user.display_name,
+      isGuest: guestFlag,
+    },
     env.jwtSecret,
     env.accessTokenTtlSeconds,
   );
@@ -63,7 +80,7 @@ export function registerAuthRoutes(app, { db, env }) {
     const user = cloneRow(
       db.prepare('SELECT * FROM users WHERE LOWER(email) = LOWER(?)').get(email),
     );
-    if (!user || !user.is_active || !verifyPassword(password, user.password_hash)) {
+    if (!user || !user.is_active || user.id === GUEST_USER_ID || !verifyPassword(password, user.password_hash)) {
       throw new DomainError(401, 'INVALID_CREDENTIALS', 'Invalid email or password.');
     }
 
@@ -75,9 +92,152 @@ export function registerAuthRoutes(app, { db, env }) {
         id: user.id,
         email: user.email,
         displayName: user.display_name,
+        isGuest: false,
       },
       ...tokens,
       workspaces,
+    });
+  });
+
+  app.post('/api/v1/auth/register', async (request, reply) => {
+    const body = request.body || {};
+    const fullName = String(body.fullName ?? body.displayName ?? '').trim();
+    const email = String(body.email || '').trim().toLowerCase();
+    const password = String(body.password || '');
+    const confirmPassword = body.confirmPassword !== undefined ? String(body.confirmPassword) : password;
+
+    checkLoginRateLimit(`register:${request.ip}`, 20, 60_000);
+
+    if (fullName.length < 2 || fullName.length > 120) {
+      throw new DomainError(400, 'INVALID_NAME', 'Full name must be between 2 and 120 characters.');
+    }
+    if (!email || !EMAIL_REGEX.test(email) || email.length > 254) {
+      throw new DomainError(400, 'INVALID_EMAIL', 'Please provide a valid email address.');
+    }
+    if (password.length < 8 || password.length > 128) {
+      throw new DomainError(400, 'WEAK_PASSWORD', 'Password must be between 8 and 128 characters.');
+    }
+    if (password !== confirmPassword) {
+      throw new DomainError(400, 'PASSWORD_MISMATCH', 'Password and Confirm Password must match.');
+    }
+
+    const existing = cloneRow(
+      db.prepare('SELECT id FROM users WHERE LOWER(email) = LOWER(?)').get(email),
+    );
+    if (existing) {
+      throw new DomainError(409, 'EMAIL_EXISTS', 'An account with this email address already exists.');
+    }
+
+    ensureUnitsOfMeasureSeeded(db);
+
+    const now = new Date().toISOString();
+    const userId = generateId('usr');
+    const wsId = generateId('ws');
+    const memId = generateId('mem');
+    const whId = generateId('wh');
+    const locId = generateId('loc');
+    const catId = generateId('cat');
+    const pwHash = hashPassword(password);
+    const workspaceName = `${fullName}'s Workspace`;
+
+    withTransaction(db, () => {
+      db.prepare(`
+        INSERT INTO users (id, email, display_name, password_hash, is_active, created_at, updated_at)
+        VALUES (?, ?, ?, ?, 1, ?, ?)
+      `).run(userId, email, fullName, pwHash, now, now);
+
+      db.prepare(`
+        INSERT INTO workspaces (id, name, description, status, version, created_by_user_id, created_at, updated_at)
+        VALUES (?, ?, ?, 'ACTIVE', 1, ?, ?, ?)
+      `).run(wsId, workspaceName, 'Personal Smart Inventory workspace', userId, now, now);
+
+      db.prepare(`
+        INSERT INTO workspace_memberships (id, workspace_id, user_id, role, custom_role_id, status, invited_by_user_id, created_at, updated_at)
+        VALUES (?, ?, ?, 'OWNER', NULL, 'ACTIVE', ?, ?, ?)
+      `).run(memId, wsId, userId, userId, now, now);
+
+      // Provision starter warehouse, location, and category so user can transact immediately
+      db.prepare(`
+        INSERT INTO warehouses (id, workspace_id, code, name, address, status, version, created_at, updated_at)
+        VALUES (?, ?, 'WH-01', 'Main Warehouse', 'Primary Storage Facility', 'ACTIVE', 1, ?, ?)
+      `).run(whId, wsId, now, now);
+
+      db.prepare(`
+        INSERT INTO storage_locations (id, workspace_id, warehouse_id, code, name, zone, status, version, created_at, updated_at)
+        VALUES (?, ?, ?, 'LOC-01', 'Primary Shelf', 'GENERAL', 'ACTIVE', 1, ?, ?)
+      `).run(locId, wsId, whId, now, now);
+
+      db.prepare(`
+        INSERT INTO categories (id, workspace_id, name, description, status, version, created_at, updated_at)
+        VALUES (?, ?, 'General Inventory', 'Default starter category', 'ACTIVE', 1, ?, ?)
+      `).run(catId, wsId, now, now);
+
+      recordAudit(db, {
+        workspaceId: wsId,
+        actorUserId: userId,
+        actorRole: 'OWNER',
+        action: 'USER_REGISTERED',
+        entityType: 'user',
+        entityId: userId,
+        summary: `Registered user ${email} and provisioned starter workspace "${workspaceName}".`,
+      });
+
+      createNotification(db, {
+        workspaceId: wsId,
+        type: 'SYSTEM_INFO',
+        severity: 'INFO',
+        title: 'Welcome to Smart Inventory',
+        body: 'Your workspace, Main Warehouse (WH-01), and Primary Shelf (LOC-01) are ready.',
+        entityType: 'workspace',
+        entityId: wsId,
+      });
+    });
+
+    const user = cloneRow(db.prepare('SELECT id, email, display_name, is_active FROM users WHERE id = ?').get(userId));
+    const tokens = issueSessionTokens(db, env, user);
+    const workspaces = getUserWorkspaces(db, user.id);
+
+    return reply.code(201).send({
+      user: {
+        id: user.id,
+        email: user.email,
+        displayName: user.display_name,
+        isGuest: false,
+      },
+      ...tokens,
+      workspaces,
+    });
+  });
+
+  app.post('/api/v1/auth/guest', async (request, reply) => {
+    checkLoginRateLimit(`guest:${request.ip}`, 60, 60_000);
+    ensureGuestDemoSeeded(db);
+
+    const guestUser = cloneRow(
+      db.prepare('SELECT id, email, display_name, is_active FROM users WHERE id = ?').get(GUEST_USER_ID),
+    );
+    if (!guestUser || !guestUser.is_active) {
+      throw new DomainError(503, 'GUEST_UNAVAILABLE', 'Guest demo environment is currently unavailable.');
+    }
+
+    const tokens = issueSessionTokens(db, env, guestUser, { isGuest: true });
+    const workspaces = getUserWorkspaces(db, guestUser.id).filter(
+      (ws) => ws.id === GUEST_WORKSPACE_ID,
+    );
+
+    return reply.code(200).send({
+      user: {
+        id: guestUser.id,
+        email: guestUser.email,
+        displayName: guestUser.display_name,
+        isGuest: true,
+      },
+      ...tokens,
+      workspaces,
+      guestMode: {
+        readOnly: true,
+        demoWorkspaceId: GUEST_WORKSPACE_ID,
+      },
     });
   });
 
@@ -106,12 +266,14 @@ export function registerAuthRoutes(app, { db, env }) {
       stored.id,
     );
 
-    const tokens = issueSessionTokens(db, env, user);
+    const isGuest = user.id === GUEST_USER_ID;
+    const tokens = issueSessionTokens(db, env, user, { isGuest });
     return reply.code(200).send({
       user: {
         id: user.id,
         email: user.email,
         displayName: user.display_name,
+        isGuest,
       },
       ...tokens,
     });
@@ -136,6 +298,7 @@ export function registerAuthRoutes(app, { db, env }) {
         id: user.id,
         email: user.email,
         displayName: user.display_name,
+        isGuest: Boolean(user.isGuest),
       },
       workspaces,
     });
@@ -143,6 +306,8 @@ export function registerAuthRoutes(app, { db, env }) {
 
   app.post('/api/v1/auth/change-password', async (request, reply) => {
     const authUser = authenticateRequest(request, db, env);
+    assertNotGuest(authUser);
+
     const currentPassword = String(request.body?.currentPassword || '');
     const newPassword = String(request.body?.newPassword || '');
 
@@ -183,6 +348,7 @@ export function registerAuthRoutes(app, { db, env }) {
         id: userRow.id,
         email: userRow.email,
         displayName: userRow.display_name,
+        isGuest: false,
       },
       ...tokens,
     });

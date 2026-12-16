@@ -3,6 +3,7 @@ import { CONFIRMED_POLICY, PROVISIONAL_TIER2_POLICY } from '../config/policy.js'
 import { generateId, generateOpaqueToken, hashPassword } from '../security/crypto.js';
 import {
   authenticateRequest,
+  assertNotGuest,
   resolveWorkspaceContext,
   recordAudit,
   VALID_CUSTOM_PERMISSIONS,
@@ -28,6 +29,7 @@ export function registerWorkspaceRoutes(app, { db, env }) {
 
   app.post('/api/v1/workspaces', async (request, reply) => {
     const user = authenticateRequest(request, db, env);
+    assertNotGuest(user);
     const name = String(request.body?.name || '').trim();
     const description = String(request.body?.description || '').trim();
     if (!name) {

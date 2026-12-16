@@ -100,6 +100,27 @@ export function resetLoginRateLimits() {
   loginAttempts.clear();
 }
 
+export const GUEST_USER_ID = 'usr_guest_demo';
+export const GUEST_WORKSPACE_ID = 'ws_guest_demo';
+export const GUEST_READ_ONLY_PERMISSIONS = Object.freeze(
+  new Set([
+    'workspace:read',
+    'catalog:read',
+    'inventory:read',
+    'reports:read',
+  ]),
+);
+
+export function assertNotGuest(user) {
+  if (user?.isGuest || user?.id === GUEST_USER_ID) {
+    throw new DomainError(
+      403,
+      'GUEST_READ_ONLY',
+      'Guest Demo Mode is read-only. Create a free account or sign in to modify data.',
+    );
+  }
+}
+
 export function authenticateRequest(request, db, env) {
   const authHeader = request.headers.authorization || '';
   if (!authHeader.startsWith('Bearer ')) {
@@ -118,7 +139,10 @@ export function authenticateRequest(request, db, env) {
   if (!user || !user.is_active) {
     throw new DomainError(401, 'USER_DISABLED', 'User account is disabled or missing.');
   }
-  return user;
+  return {
+    ...user,
+    isGuest: Boolean(payload.isGuest || user.id === GUEST_USER_ID),
+  };
 }
 
 export function resolveWorkspaceContext(request, db, env, { requireActive = true, permission = null } = {}) {
@@ -145,6 +169,32 @@ export function resolveWorkspaceContext(request, db, env, { requireActive = true
 
   if (!workspaceId || typeof workspaceId !== 'string') {
     throw new DomainError(400, 'MISSING_WORKSPACE_ID', 'X-Workspace-Id header or workspaceId parameter is required.');
+  }
+
+  // Server-side Guest Demo isolation & read-only enforcement
+  if (user.isGuest) {
+    if (workspaceId !== GUEST_WORKSPACE_ID) {
+      throw new DomainError(
+        403,
+        'GUEST_WORKSPACE_ISOLATED',
+        'Guest sessions are strictly isolated to the Demo Workspace.',
+      );
+    }
+    const method = String(request.method || 'GET').toUpperCase();
+    if (method !== 'GET' && method !== 'HEAD' && method !== 'OPTIONS') {
+      throw new DomainError(
+        403,
+        'GUEST_READ_ONLY',
+        'Guest Demo Mode is read-only. Create a free account or sign in to modify inventory.',
+      );
+    }
+    if (permission && !GUEST_READ_ONLY_PERMISSIONS.has(permission)) {
+      throw new DomainError(
+        403,
+        'GUEST_READ_ONLY',
+        `Guest Demo Mode does not grant permission: ${permission}.`,
+      );
+    }
   }
 
   const workspace = cloneRow(
@@ -185,7 +235,7 @@ export function resolveWorkspaceContext(request, db, env, { requireActive = true
     }
   }
 
-  if (permission && !roleHasPermission(membership.role, permission, customPermissions)) {
+  if (!user.isGuest && permission && !roleHasPermission(membership.role, permission, customPermissions)) {
     throw new DomainError(
       403,
       'FORBIDDEN',
@@ -199,6 +249,7 @@ export function resolveWorkspaceContext(request, db, env, { requireActive = true
     membership,
     role: membership.role,
     customPermissions,
+    isGuest: Boolean(user.isGuest),
   };
 }
 
