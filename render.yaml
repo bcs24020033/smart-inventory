@@ -1,0 +1,44 @@
+# Render Blueprint — Free-First Deployment Preparation (NOT YET DEPLOYED)
+# Documentation: https://render.com/docs/blueprint-spec
+# NOTE: Replace `CORS_ORIGIN` and `VITE_API_BASE_URL` with your actual Render service URLs before deploying.
+# Free-tier Render web services use ephemeral local storage unless a persistent disk is attached or PostgreSQL is provisioned.
+
+services:
+  - type: web
+    name: smart-inventory-api
+    runtime: docker
+    rootDir: backend
+    dockerfilePath: ./Dockerfile
+    plan: free
+    healthCheckPath: /api/v1/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: PORT
+        value: "4000"
+      - key: DB_PATH
+        value: /tmp/smart_inventory.db
+      - key: UPLOAD_DIR
+        value: /tmp/uploads
+      - key: JWT_SECRET
+        generateValue: true
+      - key: ACCESS_TOKEN_TTL_SECONDS
+        value: "3600"
+      - key: REFRESH_TOKEN_TTL_SECONDS
+        value: "604800"
+      - key: CORS_ORIGIN
+        value: https://smart-inventory-admin.onrender.com
+
+  - type: web
+    name: smart-inventory-admin
+    runtime: static
+    rootDir: web_admin
+    buildCommand: npm ci && npm run build
+    staticPublishPath: ./dist
+    routes:
+      - type: rewrite
+        source: /*
+        destination: /index.html
+    envVars:
+      - key: VITE_API_BASE_URL
+        value: https://smart-inventory-api.onrender.com/api/v1

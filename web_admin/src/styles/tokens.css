@@ -1,0 +1,91 @@
+/* Smart Inventory — Authoritative Liquid Glass Visual Identity Tokens
+ * Shared parity with Flutter Adaptive Liquid Glass (Light + Dark Mode)
+ */
+:root,
+[data-theme='light'] {
+  --bg-gradient: linear-gradient(135deg, #f0f9ff 0%, #e0f2fe 45%, #bae6fd 100%);
+  --bg-orb-1: rgba(2, 132, 199, 0.14);
+  --bg-orb-2: rgba(14, 165, 233, 0.12);
+
+  --glass-bg: rgba(255, 255, 255, 0.72);
+  --glass-bg-elevated: rgba(248, 252, 255, 0.88);
+  --glass-bg-subtle: rgba(240, 249, 255, 0.72);
+  --glass-border: rgba(255, 255, 255, 0.9);
+  --glass-border-outer: rgba(15, 23, 42, 0.14);
+  --glass-shadow: 0 10px 28px rgba(15, 23, 42, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.88);
+  --glass-blur: blur(18px);
+
+  --text-primary: #0f172a;
+  --text-secondary: #334155;
+  --text-muted: #64748b;
+
+  --accent-primary: #0284c7;
+  --accent-primary-hover: #0369a1;
+  --accent-cyan: #06b6d4;
+  --accent-soft: rgba(2, 132, 199, 0.12);
+
+  --status-success-bg: rgba(16, 185, 129, 0.14);
+  --status-success-text: #047857;
+  --status-warning-bg: rgba(245, 158, 11, 0.16);
+  --status-warning-text: #b45309;
+  --status-danger-bg: rgba(239, 68, 68, 0.14);
+  --status-danger-text: #b91c1c;
+  --status-info-bg: rgba(2, 132, 199, 0.12);
+  --status-info-text: #1d4ed8;
+
+  --radius-sm: 10px;
+  --radius-md: 16px;
+  --radius-lg: 22px;
+  --radius-pill: 999px;
+}
+
+[data-theme='dark'] {
+  --bg-gradient: linear-gradient(135deg, #0f172a 0%, #1e293b 52%, #0c4a6e 100%);
+  --bg-orb-1: rgba(56, 189, 248, 0.15);
+  --bg-orb-2: rgba(2, 132, 199, 0.16);
+
+  --glass-bg: rgba(15, 23, 42, 0.62);
+  --glass-bg-elevated: rgba(21, 34, 54, 0.84);
+  --glass-bg-subtle: rgba(15, 23, 42, 0.54);
+  --glass-border: rgba(56, 189, 248, 0.26);
+  --glass-border-outer: rgba(148, 163, 184, 0.2);
+  --glass-shadow: 0 14px 34px rgba(2, 6, 23, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  --glass-blur: blur(20px);
+
+  --text-primary: #f8fafc;
+  --text-secondary: #cbd5e1;
+  --text-muted: #94a3b8;
+
+  --accent-primary: #38bdf8;
+  --accent-primary-hover: #0ea5e9;
+  --accent-cyan: #06b6d4;
+  --accent-soft: rgba(56, 189, 248, 0.16);
+
+  --status-success-bg: rgba(16, 185, 129, 0.2);
+  --status-success-text: #34d399;
+  --status-warning-bg: rgba(245, 158, 11, 0.22);
+  --status-warning-text: #fbbf24;
+  --status-danger-bg: rgba(239, 68, 68, 0.22);
+  --status-danger-text: #f87171;
+  --status-info-bg: rgba(56, 189, 248, 0.2);
+  --status-info-text: #60a5fa;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  color: var(--text-primary);
+  background: var(--bg-gradient);
+  background-attachment: fixed;
+  min-height: 100vh;
+  -webkit-font-smoothing: antialiased;
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent-primary);
+  outline-offset: 2px;
+}
