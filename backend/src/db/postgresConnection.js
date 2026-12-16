@@ -126,8 +126,23 @@ export function createSupabasePool(config = {}) {
     config.statementTimeoutMs ?? process.env.PG_STATEMENT_TIMEOUT_MS ?? 15000,
   );
 
+  // Normalize query `sslmode` out of connectionString so pg-connection-string
+  // does not silently override our explicit `ssl` policy (pg v8.23 treats
+  // `?sslmode=require` as `verify-full`, breaking self-signed pooler chains
+  // when SUPABASE_DB_SSL=require without a custom CA cert).
+  let poolConnectionString = connectionString;
+  try {
+    const parsed = new URL(connectionString);
+    if (parsed.searchParams.has('sslmode')) {
+      parsed.searchParams.delete('sslmode');
+      poolConnectionString = parsed.toString();
+    }
+  } catch {
+    // Keep original connectionString if non-URL format
+  }
+
   return new Pool({
-    connectionString,
+    connectionString: poolConnectionString,
     ssl,
     max: Math.max(1, Math.min(maxConnections, 15)),
     idleTimeoutMillis: 30_000,
