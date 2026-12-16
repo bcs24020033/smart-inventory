@@ -21,7 +21,7 @@ import type {
   WorkspaceMember,
   WorkspaceSummary,
 } from './api/types';
-import { StatusChip } from './components/GlassUI';
+import { GlassDialog, StatusChip } from './components/GlassUI';
 import { LoginPage } from './pages/LoginPage';
 import { DashboardPage } from './pages/DashboardPage';
 import { CatalogPage } from './pages/CatalogPage';
@@ -64,8 +64,12 @@ function triggerCsvBrowserDownload(csv: string, filename: string) {
 
 export function App() {
   const [theme, setTheme] = useState<'light' | 'dark'>(() => {
-    const saved = localStorage.getItem(THEME_KEY);
-    return saved === 'dark' ? 'dark' : 'light';
+    try {
+      const saved = typeof localStorage !== 'undefined' ? localStorage.getItem(THEME_KEY) : null;
+      return saved === 'dark' ? 'dark' : 'light';
+    } catch {
+      return 'light';
+    }
   });
   const [initialStored] = useState(() => readStoredSession());
   const [session, setSession] = useState<AuthSession | null>(() => initialStored?.session ?? null);
@@ -74,6 +78,11 @@ export function App() {
   const [loading, setLoading] = useState(false);
   const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
   const [banner, setBanner] = useState<{ text: string; isError: boolean } | null>(null);
+  const [pwModalOpen, setPwModalOpen] = useState(false);
+  const [currentPassword, setCurrentPassword] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmNewPassword, setConfirmNewPassword] = useState('');
+  const [pwSaving, setPwSaving] = useState(false);
 
   // Live workspace state
   const [report, setReport] = useState<DashboardReport | null>(null);
@@ -96,7 +105,13 @@ export function App() {
 
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme);
-    localStorage.setItem(THEME_KEY, theme);
+    try {
+      if (typeof localStorage !== 'undefined') {
+        localStorage.setItem(THEME_KEY, theme);
+      }
+    } catch {
+      // ignore storage errors
+    }
   }, [theme]);
 
   useEffect(() => {
@@ -260,13 +275,43 @@ export function App() {
     setLastSyncedAt(null);
   }
 
+  async function handleChangePassword(e: React.FormEvent) {
+    e.preventDefault();
+    if (newPassword.length < 8) {
+      notify('New password must be at least 8 characters long.', true);
+      return;
+    }
+    if (newPassword !== confirmNewPassword) {
+      notify('New password and confirmation do not match.', true);
+      return;
+    }
+    setPwSaving(true);
+    try {
+      const res = await apiClient.changePassword(currentPassword, newPassword);
+      setSession((prev) =>
+        prev ? { ...prev, accessToken: res.accessToken, refreshToken: res.refreshToken } : prev,
+      );
+      setPwModalOpen(false);
+      setCurrentPassword('');
+      setNewPassword('');
+      setConfirmNewPassword('');
+      notify('Password updated and previous refresh sessions revoked.');
+    } catch (err) {
+      notify((err as Error).message, true);
+    } finally {
+      setPwSaving(false);
+    }
+  }
+
   if (!session) {
     return <LoginPage theme={theme} onToggleTheme={toggleTheme} onLoggedIn={handleLoggedIn} />;
   }
 
+  const isGuest = Boolean(session.user.isGuest || session.guestMode?.readOnly);
   const unreadCount = notifications.filter((n) => !n.isRead).length;
   const role = activeWorkspace?.role || 'STAFF';
-  const canWriteCatalog = ['OWNER', 'ADMIN', 'MANAGER'].includes(role) && activeWorkspace?.status === 'ACTIVE';
+  const isReadOnlyMode = isGuest || activeWorkspace?.status === 'ARCHIVED';
+  const canWriteCatalog = !isReadOnlyMode && ['OWNER', 'ADMIN', 'MANAGER'].includes(role) && activeWorkspace?.status === 'ACTIVE';
 
   return (
     <div className="app-shell">
@@ -286,7 +331,7 @@ export function App() {
           >
             {session.workspaces.map((w) => (
               <option key={w.id} value={w.id}>
-                {w.name} ({w.role} • {w.status})
+                {w.name} ({isGuest ? 'GUEST READ-ONLY' : w.role} • {w.status})
               </option>
             ))}
           </select>
@@ -313,11 +358,16 @@ export function App() {
             <strong>{session.user.displayName}</strong>
             <div style={{ color: 'var(--text-muted)', fontSize: '0.75rem' }}>{session.user.email}</div>
           </div>
+          {!isGuest && (
+            <button type="button" className="glass-btn" onClick={() => setPwModalOpen(true)}>
+              Change Password
+            </button>
+          )}
           <button type="button" className="glass-btn" onClick={toggleTheme}>
             {theme === 'light' ? 'Switch to Dark Glass' : 'Switch to Light Glass'}
           </button>
           <button type="button" className="glass-btn danger" onClick={handleLogout}>
-            Sign Out
+            {isGuest ? 'Exit Guest Demo' : 'Sign Out'}
           </button>
         </div>
       </aside>
@@ -327,11 +377,12 @@ export function App() {
           <div>
             <h1 style={{ margin: 0, fontSize: '1.22rem' }}>{activeWorkspace?.name || 'Workspace'}</h1>
             <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>
-              API: <code>{API_BASE_URL}</code> • Role: <strong>{role}</strong>
+              API: <code>{API_BASE_URL}</code> • Role: <strong>{isGuest ? 'GUEST (READ-ONLY)' : role}</strong>
               {lastSyncedAt ? ` • Synced ${lastSyncedAt}` : ''}
             </div>
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+            {isGuest && <StatusChip label="GUEST DEMO • READ-ONLY" tone="warning" />}
             <StatusChip label={activeWorkspace?.status || 'UNKNOWN'} tone={activeWorkspace?.status === 'ACTIVE' ? 'success' : 'warning'} />
             <button
               type="button"
@@ -345,7 +396,18 @@ export function App() {
           </div>
         </header>
 
-        {activeWorkspace?.status === 'ARCHIVED' && (
+        {isGuest && (
+          <div className="alert-banner warning" role="status">
+            <span>
+              <strong>Guest Demo Mode (Read-Only):</strong> You are exploring an isolated Demo Workspace with sample inventory data. Create a free account or sign in to manage your own workspace.
+            </span>
+            <button type="button" className="glass-btn primary" onClick={() => void handleLogout()}>
+              Create Account / Sign In
+            </button>
+          </div>
+        )}
+
+        {!isGuest && activeWorkspace?.status === 'ARCHIVED' && (
           <div className="alert-banner warning" role="status">
             <span>This workspace is ARCHIVED (HTTP 423 Read-Only). Write mutations are disabled on the server.</span>
           </div>
@@ -390,7 +452,7 @@ export function App() {
             products={products}
             locations={locations}
             role={role}
-            isArchived={activeWorkspace?.status === 'ARCHIVED'}
+            isArchived={isReadOnlyMode}
             onReload={reloadWorkspaceData}
             onNotify={notify}
             onExportCsv={handleExportCsv}
@@ -403,12 +465,59 @@ export function App() {
             customRoles={customRoles}
             auditLogs={auditLogs}
             notifications={notifications}
-            isArchived={activeWorkspace.status === 'ARCHIVED'}
+            isArchived={isReadOnlyMode}
             onReload={reloadWorkspaceData}
             onNotify={notify}
             onExportAuditCsv={() => void handleExportCsv('audit')}
           />
         )}
+
+        <GlassDialog open={pwModalOpen && !isGuest} title="Change Account Password" onClose={() => setPwModalOpen(false)}>
+          <form onSubmit={handleChangePassword} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+            <label className="field-label">
+              Current Password
+              <input
+                type="password"
+                className="glass-input"
+                value={currentPassword}
+                onChange={(e) => setCurrentPassword(e.target.value)}
+                required
+                autoComplete="current-password"
+              />
+            </label>
+            <label className="field-label">
+              New Password (min 8 chars)
+              <input
+                type="password"
+                className="glass-input"
+                value={newPassword}
+                onChange={(e) => setNewPassword(e.target.value)}
+                required
+                minLength={8}
+                autoComplete="new-password"
+              />
+            </label>
+            <label className="field-label">
+              Confirm New Password
+              <input
+                type="password"
+                className="glass-input"
+                value={confirmNewPassword}
+                onChange={(e) => setConfirmNewPassword(e.target.value)}
+                required
+                autoComplete="new-password"
+              />
+            </label>
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 8 }}>
+              <button type="button" className="glass-btn" onClick={() => setPwModalOpen(false)}>
+                Cancel
+              </button>
+              <button type="submit" className="glass-btn primary" disabled={pwSaving}>
+                {pwSaving ? 'Updating…' : 'Update Password'}
+              </button>
+            </div>
+          </form>
+        </GlassDialog>
       </main>
     </div>
   );

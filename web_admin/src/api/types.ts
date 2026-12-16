@@ -2,6 +2,7 @@ export interface UserProfile {
   id: string;
   email: string;
   displayName: string;
+  isGuest?: boolean;
 }
 
 export interface WorkspaceSummary {
@@ -19,6 +20,10 @@ export interface AuthSession {
   accessToken: string;
   refreshToken: string;
   workspaces: WorkspaceSummary[];
+  guestMode?: {
+    readOnly: boolean;
+    demoWorkspaceId: string;
+  };
 }
 
 export interface UnitOfMeasure {

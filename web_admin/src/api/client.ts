@@ -174,6 +174,32 @@ export class SmartInventoryApiClient {
     return this.request<AuthSession>('POST', '/auth/login', { email, password }, {}, false);
   }
 
+  async register(
+    fullName: string,
+    email: string,
+    password: string,
+    confirmPassword: string,
+  ): Promise<AuthSession> {
+    return this.request<AuthSession>(
+      'POST',
+      '/auth/register',
+      { fullName, email, password, confirmPassword },
+      {},
+      false,
+    );
+  }
+
+  async continueAsGuest(): Promise<AuthSession> {
+    return this.request<AuthSession>('POST', '/auth/guest', {}, {}, false);
+  }
+
+  async changePassword(
+    currentPassword: string,
+    newPassword: string,
+  ): Promise<{ ok: boolean; accessToken: string; refreshToken: string; user: AuthSession['user'] }> {
+    return this.request('POST', '/auth/change-password', { currentPassword, newPassword });
+  }
+
   async logout(): Promise<void> {
     if (!this.refreshToken) return;
     try {
