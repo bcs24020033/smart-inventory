@@ -42,8 +42,14 @@ List<SingleChildWidget> buildSmartInventoryProviders({
 }) {
   final storage = secureStorage ?? SecureStorageService();
   final repo = repository ?? InMemoryInventoryRepository();
-  final connectivity = connectivityService ?? ConnectivityServiceImpl();
   final deviceFeatures = deviceFeaturesService ?? DeviceFeaturesService();
+  final connectivity =
+      connectivityService ??
+      ConnectivityServiceImpl(
+        externalConnectivityStream: useLiveHttpTransport
+            ? deviceFeatures.nativeConnectivityStream
+            : null,
+      );
 
   late final IAuthService auth;
   HttpRestApiService? httpApi;

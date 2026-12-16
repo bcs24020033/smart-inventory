@@ -88,6 +88,11 @@ class SyncQueueItemSnapshot {
   final String endpointPath;
   final String operationType;
   final Map<String, Object?> payload;
+  // DEF-02: Persisted retry & backoff diagnostics surviving app restarts.
+  final int attemptCount;
+  final String? lastErrorMessage;
+  final int? lastStatusCode;
+  final DateTime? nextRetryAt;
 
   const SyncQueueItemSnapshot({
     required this.operationId,
@@ -106,6 +111,10 @@ class SyncQueueItemSnapshot {
     this.endpointPath = '/sync/mutations',
     this.operationType = 'STOCK_MOVEMENT',
     this.payload = const <String, Object?>{},
+    this.attemptCount = 0,
+    this.lastErrorMessage,
+    this.lastStatusCode,
+    this.nextRetryAt,
   });
 
   AggregateScopeKey get aggregateKey => AggregateScopeKey(
@@ -119,6 +128,12 @@ class SyncQueueItemSnapshot {
     DateTime? processingStartedAt,
     bool clearProcessingStartedAt = false,
     EmbeddedSyncAck? embeddedAck,
+    int? attemptCount,
+    String? lastErrorMessage,
+    int? lastStatusCode,
+    DateTime? nextRetryAt,
+    bool clearNextRetryAt = false,
+    bool clearDiagnostics = false,
   }) {
     return SyncQueueItemSnapshot(
       operationId: operationId,
@@ -139,6 +154,16 @@ class SyncQueueItemSnapshot {
       endpointPath: endpointPath,
       operationType: operationType,
       payload: payload,
+      attemptCount: clearDiagnostics ? 0 : (attemptCount ?? this.attemptCount),
+      lastErrorMessage: clearDiagnostics
+          ? null
+          : (lastErrorMessage ?? this.lastErrorMessage),
+      lastStatusCode: clearDiagnostics
+          ? null
+          : (lastStatusCode ?? this.lastStatusCode),
+      nextRetryAt: (clearDiagnostics || clearNextRetryAt)
+          ? null
+          : (nextRetryAt ?? this.nextRetryAt),
     );
   }
 
@@ -159,6 +184,10 @@ class SyncQueueItemSnapshot {
     'endpointPath': endpointPath,
     'operationType': operationType,
     'payload': payload,
+    'attemptCount': attemptCount,
+    'lastErrorMessage': lastErrorMessage,
+    'lastStatusCode': lastStatusCode,
+    'nextRetryAt': nextRetryAt?.toIso8601String(),
   };
 
   factory SyncQueueItemSnapshot.fromJson(Map<String, dynamic> json) {
@@ -192,6 +221,12 @@ class SyncQueueItemSnapshot {
       payload: json['payload'] is Map<String, dynamic>
           ? Map<String, Object?>.from(json['payload'] as Map<String, dynamic>)
           : const <String, Object?>{},
+      attemptCount: (json['attemptCount'] as num?)?.toInt() ?? 0,
+      lastErrorMessage: json['lastErrorMessage'] as String?,
+      lastStatusCode: (json['lastStatusCode'] as num?)?.toInt(),
+      nextRetryAt: json['nextRetryAt'] is String
+          ? DateTime.tryParse(json['nextRetryAt'] as String)
+          : null,
     );
   }
 }

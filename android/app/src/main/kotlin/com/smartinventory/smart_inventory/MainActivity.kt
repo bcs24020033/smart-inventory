@@ -11,8 +11,11 @@ import android.graphics.Bitmap
 import android.location.Location
 import android.location.LocationManager
 import android.net.ConnectivityManager
+import android.net.Network
 import android.net.NetworkCapabilities
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.provider.MediaStore
 import android.util.Base64
 import androidx.core.app.ActivityCompat
@@ -20,12 +23,14 @@ import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodChannel
 import java.io.ByteArrayOutputStream
 
 class MainActivity : FlutterActivity() {
     companion object {
         private const val CHANNEL = "com.smartinventory/device_features"
+        private const val CONNECTIVITY_EVENTS_CHANNEL = "com.smartinventory/connectivity_events"
         private const val NOTIF_CHANNEL_ID = "smart_inventory_alerts"
         private const val REQ_CAMERA = 4001
         private const val REQ_LOCATION = 4002
@@ -34,6 +39,10 @@ class MainActivity : FlutterActivity() {
 
     private var pendingCameraResult: MethodChannel.Result? = null
     private var pendingLocationResult: MethodChannel.Result? = null
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var activeNetworkCallback: ConnectivityManager.NetworkCallback? = null
+    private var activeEventSink: EventChannel.EventSink? = null
+    private var lastEmittedOnline: Boolean? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -53,6 +62,77 @@ class MainActivity : FlutterActivity() {
                     else -> result.notImplemented()
                 }
             }
+
+        // DEF-02: Continuous Android ConnectivityManager.NetworkCallback stream
+        EventChannel(flutterEngine.dartExecutor.binaryMessenger, CONNECTIVITY_EVENTS_CHANNEL)
+            .setStreamHandler(object : EventChannel.StreamHandler {
+                override fun onListen(arguments: Any?, events: EventChannel.EventSink?) {
+                    if (events == null) return
+                    unregisterNetworkCallback()
+                    activeEventSink = events
+                    lastEmittedOnline = null
+                    emitConnectivityIfChanged(events, isNetworkConnected())
+                    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return
+                    val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+                    val callback = object : ConnectivityManager.NetworkCallback() {
+                        override fun onAvailable(network: Network) {
+                            emitConnectivityIfChanged(events, isNetworkConnected())
+                        }
+
+                        override fun onLost(network: Network) {
+                            // Re-check active network because another transport (e.g. Wi-Fi -> cellular) may remain active.
+                            emitConnectivityIfChanged(events, isNetworkConnected())
+                        }
+
+                        override fun onCapabilitiesChanged(
+                            network: Network,
+                            networkCapabilities: NetworkCapabilities
+                        ) {
+                            emitConnectivityIfChanged(
+                                events,
+                                networkCapabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                            )
+                        }
+                    }
+                    try {
+                        cm.registerDefaultNetworkCallback(callback)
+                        activeNetworkCallback = callback
+                    } catch (_: Exception) {
+                        // Fallback gracefully if platform disallows callback registration
+                    }
+                }
+
+                override fun onCancel(arguments: Any?) {
+                    unregisterNetworkCallback()
+                }
+            })
+    }
+
+    private fun emitConnectivityIfChanged(events: EventChannel.EventSink, online: Boolean) {
+        mainHandler.post {
+            if (activeEventSink === events && lastEmittedOnline != online) {
+                lastEmittedOnline = online
+                events.success(online)
+            }
+        }
+    }
+
+    private fun unregisterNetworkCallback() {
+        activeEventSink = null
+        lastEmittedOnline = null
+        val cb = activeNetworkCallback ?: return
+        activeNetworkCallback = null
+        try {
+            val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+            cm.unregisterNetworkCallback(cb)
+        } catch (_: Exception) {
+            // Already unregistered
+        }
+    }
+
+    override fun onDestroy() {
+        unregisterNetworkCallback()
+        super.onDestroy()
     }
 
     private fun isNetworkConnected(): Boolean {

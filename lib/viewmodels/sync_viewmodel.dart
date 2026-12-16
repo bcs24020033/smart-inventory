@@ -39,6 +39,7 @@ class SyncViewModel extends ChangeNotifier {
   String _configuredApiBaseUrl;
   List<SyncQueueItemSnapshot> _queueItems = const [];
   List<SyncQueueItemSnapshot> _allQueueItems = const [];
+  StreamSubscription<bool>? _connectivitySub;
 
   SyncViewModel({
     required this._repository,
@@ -51,9 +52,22 @@ class SyncViewModel extends ChangeNotifier {
   }) : _httpApi = httpApi,
        _configuredApiBaseUrl =
            httpApi?.baseUri.toString() ?? kDefaultApiBaseUrl {
+    _connectivitySub = _connectivity.connectivityChanges.listen((online) {
+      _statusMessage = online
+          ? 'Network restored — syncing queued mutations.'
+          : 'Network lost — offline mode active (writes continue queuing safely).';
+      notifyListeners();
+      unawaited(refresh());
+    });
     if (_secureStorage != null) {
       unawaited(loadPersistedApiBaseUrl());
     }
+  }
+
+  @override
+  void dispose() {
+    _connectivitySub?.cancel();
+    super.dispose();
   }
 
   /// Restores a previously saved custom REST API base URL from secure storage.
@@ -87,6 +101,7 @@ class SyncViewModel extends ChangeNotifier {
   }
 
   Future<void> refresh() async {
+    await _syncEngine.hydrateDiagnosticsFromRepository();
     _allQueueItems = await _repository.getSyncQueue();
     _queueItems = _workspaceId == null
         ? _allQueueItems

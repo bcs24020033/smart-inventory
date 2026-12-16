@@ -16,19 +16,40 @@ import 'api_exceptions.dart';
 import 'service_contracts.dart';
 
 /// Toggleable connectivity monitor implementing [IConnectivityService].
+/// Supports binding to Android's native `NetworkCallback` stream (DEF-02)
+/// with automatic deduplication so repeated identical states never spam syncs.
 class ConnectivityServiceImpl implements IConnectivityService {
   bool _online;
   final StreamController<bool> _controller = StreamController<bool>.broadcast();
+  StreamSubscription<bool>? _externalSub;
 
-  ConnectivityServiceImpl({bool initialOnline = true})
-    : _online = initialOnline;
+  ConnectivityServiceImpl({
+    bool initialOnline = true,
+    Stream<bool>? externalConnectivityStream,
+  }) : _online = initialOnline {
+    if (externalConnectivityStream != null) {
+      bindExternalStream(externalConnectivityStream);
+    }
+  }
 
   bool get currentOnline => _online;
+
+  void bindExternalStream(Stream<bool> stream) {
+    _externalSub?.cancel();
+    _externalSub = stream.listen(
+      setOnline,
+      onError: (_) {
+        // Ignore platform stream errors in headless environments.
+      },
+    );
+  }
 
   void setOnline(bool online) {
     if (_online == online) return;
     _online = online;
-    _controller.add(_online);
+    if (!_controller.isClosed) {
+      _controller.add(_online);
+    }
   }
 
   @override
@@ -38,6 +59,7 @@ class ConnectivityServiceImpl implements IConnectivityService {
   Stream<bool> get connectivityChanges => _controller.stream;
 
   void dispose() {
+    _externalSub?.cancel();
     _controller.close();
   }
 }
@@ -55,6 +77,20 @@ class SyncOperationDiagnostic {
     this.lastStatusCode,
     this.nextRetryAt,
   });
+
+  factory SyncOperationDiagnostic.fromSnapshot(SyncQueueItemSnapshot item) =>
+      SyncOperationDiagnostic(
+        attemptCount: item.attemptCount,
+        lastErrorMessage: item.lastErrorMessage,
+        lastStatusCode: item.lastStatusCode,
+        nextRetryAt: item.nextRetryAt,
+      );
+
+  bool get hasData =>
+      attemptCount > 0 ||
+      lastErrorMessage != null ||
+      lastStatusCode != null ||
+      nextRetryAt != null;
 }
 
 /// Single-worker offline synchronization engine implementing [ISyncService].
@@ -72,6 +108,7 @@ class OfflineSyncEngine implements ISyncService {
   StreamSubscription<bool>? _connectivitySub;
 
   bool _isSyncing = false;
+  bool _autoSyncQueued = false;
 
   OfflineSyncEngine({
     required this._repository,
@@ -82,12 +119,40 @@ class OfflineSyncEngine implements ISyncService {
     bool autoSyncOnReconnect = true,
   }) {
     if (autoSyncOnReconnect) {
-      _connectivitySub = _connectivityService.connectivityChanges.listen((online) {
-        if (online && !_isSyncing) {
-          unawaited(runSyncCycle());
+      _connectivitySub = _connectivityService.connectivityChanges.listen((
+        online,
+      ) {
+        if (online && !_isSyncing && !_autoSyncQueued) {
+          _autoSyncQueued = true;
+          unawaited(
+            _onNetworkReconnected().whenComplete(() {
+              _autoSyncQueued = false;
+            }),
+          );
         }
       });
     }
+  }
+
+  /// On an offline-to-online transition, releases pure transport-error backoff
+  /// timers (where `lastStatusCode == null`) so queued operations retry promptly
+  /// upon network recovery while still respecting server HTTP 429/5xx backoff.
+  Future<void> _onNetworkReconnected() async {
+    await _mutex.runExclusive(() async {
+      final queue = await _repository.getSyncQueue();
+      for (final item in queue) {
+        if (item.status == SyncOperationStatus.pending &&
+            item.lastStatusCode == null &&
+            item.nextRetryAt != null) {
+          final updated = item.copyWith(clearNextRetryAt: true);
+          await _repository.updateSyncItem(updated);
+          _diagnostics[item.operationId] = SyncOperationDiagnostic.fromSnapshot(
+            updated,
+          );
+        }
+      }
+    });
+    await runSyncCycle();
   }
 
   @override
@@ -98,6 +163,24 @@ class OfflineSyncEngine implements ISyncService {
 
   SyncOperationDiagnostic diagnosticFor(String operationId) =>
       _diagnostics[operationId] ?? const SyncOperationDiagnostic();
+
+  /// Hydrates in-memory diagnostic cache from persisted [SyncQueueItemSnapshot]
+  /// records so retry/backoff telemetry survives cold restarts (DEF-02).
+  void _syncDiagnosticsCache(List<SyncQueueItemSnapshot> queue) {
+    for (final item in queue) {
+      final persisted = SyncOperationDiagnostic.fromSnapshot(item);
+      if (persisted.hasData) {
+        _diagnostics[item.operationId] = persisted;
+      } else if (item.status == SyncOperationStatus.acknowledged) {
+        _diagnostics.remove(item.operationId);
+      }
+    }
+  }
+
+  Future<void> hydrateDiagnosticsFromRepository() async {
+    final queue = await _repository.getSyncQueue();
+    _syncDiagnosticsCache(queue);
+  }
 
   void clearWorkspacePause(String workspaceId) {
     _pausedWorkspaces.remove(workspaceId);
@@ -125,6 +208,7 @@ class OfflineSyncEngine implements ISyncService {
   Future<int> recoverStaleOperationsOnStartup({DateTime? now}) async {
     return _mutex.runExclusive(() async {
       final current = await _repository.getSyncQueue();
+      _syncDiagnosticsCache(current);
       final recovered = SyncQueueScheduler.recoverStaleProcessing(
         current,
         now: now ?? DateTime.now().toUtc(),
@@ -165,19 +249,23 @@ class OfflineSyncEngine implements ISyncService {
         final retriedThisCycle = <String>{};
 
         while (true) {
+          if (!await _connectivityService.isOnline()) {
+            break;
+          }
           final now = nowOverride ?? DateTime.now().toUtc();
           final excludedWorkspaces = <String>{
             ..._pausedWorkspaces,
             ..._stoppedWorkspaces,
           };
           final queue = await _repository.getSyncQueue();
+          _syncDiagnosticsCache(queue);
           final dispatchable = SyncQueueScheduler.selectNextDispatchable(
             queue,
             pausedOrStoppedWorkspaces: excludedWorkspaces,
           ).where((op) {
             if (retriedThisCycle.contains(op.operationId)) return false;
-            final diag = diagnosticFor(op.operationId);
-            // AUD-CRIT-04: Enforce nextRetryAt backoff window before re-dispatch
+            final diag = _effectiveDiagnostic(op);
+            // Enforce persisted nextRetryAt backoff window before re-dispatch
             if (diag.nextRetryAt != null && now.isBefore(diag.nextRetryAt!)) {
               return false;
             }
@@ -189,6 +277,9 @@ class OfflineSyncEngine implements ISyncService {
           }
 
           for (final op in dispatchable) {
+            if (!await _connectivityService.isOnline()) {
+              break;
+            }
             if (_pausedWorkspaces.contains(op.workspaceId) ||
                 _stoppedWorkspaces.contains(op.workspaceId)) {
               continue;
@@ -200,7 +291,7 @@ class OfflineSyncEngine implements ISyncService {
             );
             await _repository.updateSyncItem(processingOp);
 
-            final prevDiag = diagnosticFor(op.operationId);
+            final prevDiag = _effectiveDiagnostic(op);
             final request = RestMutationRequest(
               workspaceId: op.workspaceId,
               path: op.endpointPath,
@@ -221,6 +312,7 @@ class OfflineSyncEngine implements ISyncService {
                   status: SyncOperationStatus.acknowledged,
                   clearProcessingStartedAt: true,
                   embeddedAck: ack,
+                  clearDiagnostics: true,
                 ),
               );
               _diagnostics.remove(op.operationId);
@@ -236,17 +328,22 @@ class OfflineSyncEngine implements ISyncService {
                       : null;
                   final backoff = retryAfter ??
                       Duration(seconds: (1 << nextAttempt.clamp(0, 6)) * 2);
+                  final retryAt = now.add(backoff);
                   await _repository.updateSyncItem(
                     processingOp.copyWith(
                       status: SyncOperationStatus.pending,
                       clearProcessingStartedAt: true,
+                      attemptCount: nextAttempt,
+                      lastErrorMessage: err.message,
+                      lastStatusCode: err.statusCode,
+                      nextRetryAt: retryAt,
                     ),
                   );
                   _diagnostics[op.operationId] = SyncOperationDiagnostic(
                     attemptCount: nextAttempt,
                     lastErrorMessage: err.message,
                     lastStatusCode: err.statusCode,
-                    nextRetryAt: now.add(backoff),
+                    nextRetryAt: retryAt,
                   );
                   retriedThisCycle.add(op.operationId);
                   retried++;
@@ -255,6 +352,10 @@ class OfflineSyncEngine implements ISyncService {
                     processingOp.copyWith(
                       status: SyncOperationStatus.quarantined,
                       clearProcessingStartedAt: true,
+                      attemptCount: nextAttempt,
+                      lastErrorMessage: err.message,
+                      lastStatusCode: err.statusCode,
+                      clearNextRetryAt: true,
                     ),
                   );
                   _diagnostics[op.operationId] = SyncOperationDiagnostic(
@@ -268,6 +369,10 @@ class OfflineSyncEngine implements ISyncService {
                     processingOp.copyWith(
                       status: SyncOperationStatus.failed,
                       clearProcessingStartedAt: true,
+                      attemptCount: nextAttempt,
+                      lastErrorMessage: err.message,
+                      lastStatusCode: err.statusCode,
+                      clearNextRetryAt: true,
                     ),
                   );
                   _diagnostics[op.operationId] = SyncOperationDiagnostic(
@@ -282,6 +387,10 @@ class OfflineSyncEngine implements ISyncService {
                     processingOp.copyWith(
                       status: SyncOperationStatus.pending,
                       clearProcessingStartedAt: true,
+                      attemptCount: nextAttempt,
+                      lastErrorMessage: err.message,
+                      lastStatusCode: err.statusCode,
+                      clearNextRetryAt: true,
                     ),
                   );
                   _diagnostics[op.operationId] = SyncOperationDiagnostic(
@@ -295,6 +404,10 @@ class OfflineSyncEngine implements ISyncService {
                     processingOp.copyWith(
                       status: SyncOperationStatus.failed,
                       clearProcessingStartedAt: true,
+                      attemptCount: nextAttempt,
+                      lastErrorMessage: err.message,
+                      lastStatusCode: err.statusCode,
+                      clearNextRetryAt: true,
                     ),
                   );
                   _diagnostics[op.operationId] = SyncOperationDiagnostic(
@@ -323,6 +436,12 @@ class OfflineSyncEngine implements ISyncService {
     });
   }
 
+  SyncOperationDiagnostic _effectiveDiagnostic(SyncQueueItemSnapshot op) {
+    final persisted = SyncOperationDiagnostic.fromSnapshot(op);
+    if (persisted.hasData) return persisted;
+    return diagnosticFor(op.operationId);
+  }
+
   Future<EmbeddedSyncAck> _sendWith401Refresh(RestMutationRequest request) async {
     try {
       return await _apiService.sendMutation(request);
@@ -349,6 +468,7 @@ class OfflineSyncEngine implements ISyncService {
           item.copyWith(
             status: SyncOperationStatus.pending,
             clearProcessingStartedAt: true,
+            clearDiagnostics: true,
           ),
         );
         _diagnostics.remove(operationId);

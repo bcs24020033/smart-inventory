@@ -4,6 +4,8 @@
 /// third-party pubspec plugins that could regress AGP 9.1.1 compatibility.
 library;
 
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
@@ -23,6 +25,30 @@ class DeviceFeaturesService {
   static const MethodChannel _channel = MethodChannel(
     'com.smartinventory/device_features',
   );
+  static const EventChannel _connectivityEventChannel = EventChannel(
+    'com.smartinventory/connectivity_events',
+  );
+
+  /// Continuous native Android connectivity stream backed by
+  /// `ConnectivityManager.registerDefaultNetworkCallback` (DEF-02).
+  /// Gracefully degrades to an empty stream when running in headless tests.
+  Stream<bool> get nativeConnectivityStream {
+    try {
+      return _connectivityEventChannel
+          .receiveBroadcastStream()
+          .where((event) => event is bool)
+          .cast<bool>()
+          .handleError((Object error) {
+            debugPrint(
+              'DeviceFeaturesService: native connectivity stream unavailable ($error)',
+            );
+          });
+    } on MissingPluginException {
+      return const Stream<bool>.empty();
+    } on PlatformException {
+      return const Stream<bool>.empty();
+    }
+  }
 
   Future<bool?> checkNativeConnectivity() async {
     try {
