@@ -110,6 +110,7 @@ async function buildServiceApp(serviceRole, envOverrides = {}) {
     service: serviceName,
     architecture: 'ARCHITECTURE_A',
     architectureRole,
+    dbDriver: env.dbDriver,
     authAudience: env.jwtAudience,
     timestamp: new Date().toISOString(),
     confirmedPolicy: CONFIRMED_POLICY,

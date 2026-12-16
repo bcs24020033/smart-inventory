@@ -8,9 +8,14 @@
 library;
 
 import 'dart:async';
+import 'dart:convert';
+
+import 'package:drift/drift.dart';
 
 import '../core/domain/lifecycle_models.dart';
 import '../core/domain/sync_queue_scheduler.dart';
+import '../data/local/app_database.dart';
+import '../data/repositories/drift_inventory_repository.dart';
 import '../data/repositories/inventory_repository_contract.dart';
 import 'api_exceptions.dart';
 import 'service_contracts.dart';
@@ -191,14 +196,43 @@ class OfflineSyncEngine implements ISyncService {
   }
 
   /// Inbound pull sync from live backend `GET /sync/pull` into local repository.
-  Future<bool> pullWorkspaceFromServer(String workspaceId) async {
+  /// Supports both FULL initial hydration and INCREMENTAL delta sync using the
+  /// Drift `sync_checkpoints` cursor when [incremental] is true.
+  Future<bool> pullWorkspaceFromServer(
+    String workspaceId, {
+    bool incremental = false,
+    String deviceId = 'flutter_mobile',
+  }) async {
     if (!await _connectivityService.isOnline()) return false;
+
+    final queryParams = <String, String>{'deviceId': deviceId};
+    final repo = _repository;
+    if (incremental && repo is DriftInventoryRepository) {
+      final cp = await repo.getSyncCheckpoint(workspaceId);
+      final cursor = cp?.lastCursor;
+      if (cursor != null && cursor.isNotEmpty) {
+        queryParams['since'] = cursor;
+      }
+    }
+
     final snapshot = await _apiService.get(
       workspaceId: workspaceId,
       path: '/sync/pull',
+      queryParameters: queryParams,
     );
     if (snapshot.containsKey('workspace')) {
       await _repository.applyServerPullSnapshot(snapshot);
+      if (repo is DriftInventoryRepository) {
+        final nextCursor = snapshot['cursor']?.toString() ??
+            snapshot['serverTimestamp']?.toString();
+        final prevCp = await repo.getSyncCheckpoint(workspaceId);
+        await repo.saveSyncCheckpoint(
+          workspaceId: workspaceId,
+          deviceId: deviceId,
+          cursor: nextCursor,
+          serverSequence: (prevCp?.serverSequence ?? 0) + 1,
+        );
+      }
       return true;
     }
     return false;
@@ -358,6 +392,25 @@ class OfflineSyncEngine implements ISyncService {
                       clearNextRetryAt: true,
                     ),
                   );
+                  if (_repository is DriftInventoryRepository) {
+                    final conflictPayload = jsonEncode({
+                      'code': err.code,
+                      'message': err.message,
+                      'statusCode': err.statusCode,
+                      'serverVersionOrEtag': err is ConflictApiException
+                          ? err.serverVersionOrEtag
+                          : null,
+                      'detectedAt': now.toUtc().toIso8601String(),
+                    });
+                    await (_repository.database.update(
+                      _repository.database.syncQueueItemsTable,
+                    )..where((t) => t.operationId.equals(op.operationId)))
+                        .write(
+                      SyncQueueItemsTableCompanion(
+                        conflictServerPayloadJson: Value(conflictPayload),
+                      ),
+                    );
+                  }
                   _diagnostics[op.operationId] = SyncOperationDiagnostic(
                     attemptCount: nextAttempt,
                     lastErrorMessage: err.message,
@@ -492,6 +545,64 @@ class OfflineSyncEngine implements ISyncService {
         return;
       }
     }
+  }
+
+  /// Explicit Conflict Resolution (Strategy A — Keep Authoritative Server State):
+  /// Pulls the latest authoritative server state for the workspace and cancels
+  /// the quarantined local operation so newer server data is NEVER silently overwritten.
+  Future<bool> resolveConflictUseServer(
+    String operationId, {
+    String deviceId = 'flutter_mobile',
+  }) async {
+    final queue = await _repository.getSyncQueue();
+    SyncQueueItemSnapshot? target;
+    for (final item in queue) {
+      if (item.operationId == operationId) {
+        target = item;
+        break;
+      }
+    }
+    if (target == null) return false;
+    final pulled = await pullWorkspaceFromServer(
+      target.workspaceId,
+      incremental: false,
+      deviceId: deviceId,
+    );
+    await cancelOperation(operationId);
+    _diagnostics.remove(operationId);
+    return pulled;
+  }
+
+  /// Explicit Conflict Resolution (Strategy B — Rebase & Retry with Latest Version):
+  /// Updates the queued mutation's optimistic lock (`expectedVersionOrEtag`) and
+  /// optional merged payload, returning it to `PENDING` for safe re-submission.
+  Future<bool> resolveConflictRetryWithLatestVersion(
+    String operationId, {
+    required String latestVersionOrEtag,
+    Map<String, Object?>? mergedPayload,
+  }) async {
+    final queue = await _repository.getSyncQueue();
+    for (final item in queue) {
+      if (item.operationId == operationId &&
+          item.status == SyncOperationStatus.quarantined) {
+        final rebasedKey = mergedPayload != null
+            ? '${item.idempotencyKey}_r${DateTime.now().millisecondsSinceEpoch}'
+            : item.idempotencyKey;
+        await _repository.updateSyncItem(
+          item.copyWith(
+            expectedVersionOrEtag: latestVersionOrEtag,
+            payload: mergedPayload ?? item.payload,
+            idempotencyKey: rebasedKey,
+            status: SyncOperationStatus.pending,
+            clearProcessingStartedAt: true,
+            clearDiagnostics: true,
+          ),
+        );
+        _diagnostics.remove(operationId);
+        return true;
+      }
+    }
+    return false;
   }
 
   /// Purges durably acknowledged / cancelled records strictly per D26.

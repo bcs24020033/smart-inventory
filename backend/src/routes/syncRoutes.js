@@ -583,47 +583,133 @@ function dispatchSyncMutation(db, ctx, operationType, payload, expectedVersion) 
 }
 
 export function registerSyncRoutes(app, { db, env }) {
-  // Full authoritative workspace snapshot pull for mobile & web sync
+  // Authoritative workspace snapshot pull (supports full & incremental ?since= cursor sync)
   app.get('/api/v1/sync/pull', async (request, reply) => {
     const ctx = resolveWorkspaceContext(request, db, env, { requireActive: false });
     withTransaction(db, () => sweepExpiredReservations(db, ctx.workspace.id));
     const wsId = ctx.workspace.id;
+    const serverTimestamp = new Date().toISOString();
+    const rawSince = String(request.query?.since || '').trim();
+    const isIncremental = rawSince.length > 0 && !Number.isNaN(Date.parse(rawSince));
+    const since = isIncremental ? rawSince : null;
+    const deviceId = String(
+      request.query?.deviceId || request.headers['x-device-id'] || '',
+    ).trim();
+
+    if (deviceId) {
+      db.prepare(`
+        INSERT INTO sync_cursors (id, workspace_id, user_id, device_id, last_pulled_at, last_server_seq, updated_at)
+        VALUES (?, ?, ?, ?, ?, 1, ?)
+        ON CONFLICT(workspace_id, user_id, device_id) DO UPDATE SET
+          last_pulled_at = excluded.last_pulled_at,
+          last_server_seq = sync_cursors.last_server_seq + 1,
+          updated_at = excluded.updated_at
+      `).run(
+        generateId('sc'),
+        wsId,
+        ctx.user.id,
+        deviceId,
+        serverTimestamp,
+        serverTimestamp,
+      );
+    }
 
     return reply.send({
-      serverTimestamp: new Date().toISOString(),
+      serverTimestamp,
+      syncMode: isIncremental ? 'INCREMENTAL' : 'FULL',
+      since,
+      cursor: serverTimestamp,
       workspace: ctx.workspace,
       role: ctx.role,
       units: cloneRows(db.prepare('SELECT * FROM units_of_measure ORDER BY code ASC').all()),
       unitConversions: cloneRows(db.prepare('SELECT * FROM unit_conversions ORDER BY created_at ASC').all()),
-      warehouses: cloneRows(db.prepare('SELECT * FROM warehouses WHERE workspace_id = ?').all(wsId)),
-      locations: cloneRows(db.prepare('SELECT * FROM storage_locations WHERE workspace_id = ?').all(wsId)),
-      categories: cloneRows(db.prepare('SELECT * FROM categories WHERE workspace_id = ?').all(wsId)),
-      products: cloneRows(db.prepare('SELECT * FROM products WHERE workspace_id = ?').all(wsId)),
-      packaging: cloneRows(db.prepare('SELECT * FROM product_packaging_configurations WHERE workspace_id = ?').all(wsId)),
-      batches: cloneRows(db.prepare('SELECT * FROM physical_batches WHERE workspace_id = ?').all(wsId)),
-      balances: cloneRows(db.prepare('SELECT * FROM inventory_balances WHERE workspace_id = ?').all(wsId)),
-      reservations: cloneRows(db.prepare('SELECT * FROM inventory_reservations WHERE workspace_id = ?').all(wsId)),
-      transactions: cloneRows(db.prepare('SELECT * FROM stock_transactions WHERE workspace_id = ? ORDER BY created_at DESC LIMIT 200').all(wsId)),
-      transfers: cloneRows(db.prepare('SELECT * FROM stock_transfers WHERE workspace_id = ? ORDER BY created_at DESC').all(wsId)),
+      warehouses: cloneRows(
+        isIncremental
+          ? db.prepare('SELECT * FROM warehouses WHERE workspace_id = ? AND updated_at > ?').all(wsId, since)
+          : db.prepare('SELECT * FROM warehouses WHERE workspace_id = ?').all(wsId),
+      ),
+      locations: cloneRows(
+        isIncremental
+          ? db.prepare('SELECT * FROM storage_locations WHERE workspace_id = ? AND updated_at > ?').all(wsId, since)
+          : db.prepare('SELECT * FROM storage_locations WHERE workspace_id = ?').all(wsId),
+      ),
+      categories: cloneRows(
+        isIncremental
+          ? db.prepare('SELECT * FROM categories WHERE workspace_id = ? AND updated_at > ?').all(wsId, since)
+          : db.prepare('SELECT * FROM categories WHERE workspace_id = ?').all(wsId),
+      ),
+      products: cloneRows(
+        isIncremental
+          ? db.prepare('SELECT * FROM products WHERE workspace_id = ? AND updated_at > ?').all(wsId, since)
+          : db.prepare('SELECT * FROM products WHERE workspace_id = ?').all(wsId),
+      ),
+      packaging: cloneRows(
+        isIncremental
+          ? db.prepare('SELECT * FROM product_packaging_configurations WHERE workspace_id = ? AND effective_from > ?').all(wsId, since)
+          : db.prepare('SELECT * FROM product_packaging_configurations WHERE workspace_id = ?').all(wsId),
+      ),
+      batches: cloneRows(
+        isIncremental
+          ? db.prepare('SELECT * FROM physical_batches WHERE workspace_id = ? AND updated_at > ?').all(wsId, since)
+          : db.prepare('SELECT * FROM physical_batches WHERE workspace_id = ?').all(wsId),
+      ),
+      balances: cloneRows(
+        isIncremental
+          ? db.prepare('SELECT * FROM inventory_balances WHERE workspace_id = ? AND updated_at > ?').all(wsId, since)
+          : db.prepare('SELECT * FROM inventory_balances WHERE workspace_id = ?').all(wsId),
+      ),
+      reservations: cloneRows(
+        isIncremental
+          ? db.prepare('SELECT * FROM inventory_reservations WHERE workspace_id = ? AND updated_at > ?').all(wsId, since)
+          : db.prepare('SELECT * FROM inventory_reservations WHERE workspace_id = ?').all(wsId),
+      ),
+      transactions: cloneRows(
+        isIncremental
+          ? db.prepare('SELECT * FROM stock_transactions WHERE workspace_id = ? AND created_at > ? ORDER BY created_at DESC LIMIT 200').all(wsId, since)
+          : db.prepare('SELECT * FROM stock_transactions WHERE workspace_id = ? ORDER BY created_at DESC LIMIT 200').all(wsId),
+      ),
+      transfers: cloneRows(
+        isIncremental
+          ? db.prepare('SELECT * FROM stock_transfers WHERE workspace_id = ? AND updated_at > ? ORDER BY created_at DESC').all(wsId, since)
+          : db.prepare('SELECT * FROM stock_transfers WHERE workspace_id = ? ORDER BY created_at DESC').all(wsId),
+      ),
       members: cloneRows(
-        db.prepare(`
-          SELECT m.*, u.email, u.display_name
-          FROM workspace_memberships m JOIN users u ON u.id = m.user_id
-          WHERE m.workspace_id = ?
-        `).all(wsId),
+        isIncremental
+          ? db.prepare(`
+              SELECT m.*, u.email, u.display_name
+              FROM workspace_memberships m JOIN users u ON u.id = m.user_id
+              WHERE m.workspace_id = ? AND m.updated_at > ?
+            `).all(wsId, since)
+          : db.prepare(`
+              SELECT m.*, u.email, u.display_name
+              FROM workspace_memberships m JOIN users u ON u.id = m.user_id
+              WHERE m.workspace_id = ?
+            `).all(wsId),
       ),
       customRoles: cloneRows(db.prepare('SELECT * FROM custom_roles WHERE workspace_id = ?').all(wsId)),
       notifications: cloneRows(
-        db.prepare(`
-          SELECT n.*, CASE WHEN nr.user_id IS NOT NULL THEN 1 ELSE 0 END AS is_read
-          FROM notifications n
-          LEFT JOIN notification_reads nr ON nr.notification_id = n.id AND nr.user_id = ?
-          WHERE n.workspace_id = ?
-          ORDER BY n.created_at DESC LIMIT 100
-        `).all(ctx.user.id, wsId),
+        isIncremental
+          ? db.prepare(`
+              SELECT n.*, CASE WHEN nr.user_id IS NOT NULL THEN 1 ELSE 0 END AS is_read
+              FROM notifications n
+              LEFT JOIN notification_reads nr ON nr.notification_id = n.id AND nr.user_id = ?
+              WHERE n.workspace_id = ? AND n.created_at > ?
+              ORDER BY n.created_at DESC LIMIT 100
+            `).all(ctx.user.id, wsId, since)
+          : db.prepare(`
+              SELECT n.*, CASE WHEN nr.user_id IS NOT NULL THEN 1 ELSE 0 END AS is_read
+              FROM notifications n
+              LEFT JOIN notification_reads nr ON nr.notification_id = n.id AND nr.user_id = ?
+              WHERE n.workspace_id = ?
+              ORDER BY n.created_at DESC LIMIT 100
+            `).all(ctx.user.id, wsId),
       ),
       auditLogs: roleHasPermission(ctx.role, 'audit:read', ctx.customPermissions)
-        ? cloneRows(db.prepare('SELECT * FROM audit_logs WHERE workspace_id = ? ORDER BY created_at DESC LIMIT 100').all(wsId))
+        ? cloneRows(
+            isIncremental
+              ? db.prepare('SELECT * FROM audit_logs WHERE workspace_id = ? AND created_at > ? ORDER BY created_at DESC LIMIT 100').all(wsId, since)
+              : db.prepare('SELECT * FROM audit_logs WHERE workspace_id = ? ORDER BY created_at DESC LIMIT 100').all(wsId),
+          )
         : [],
     });
   });

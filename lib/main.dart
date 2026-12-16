@@ -6,11 +6,12 @@ import 'package:provider/provider.dart';
 import 'package:provider/single_child_widget.dart';
 
 import 'core/theme/app_theme.dart';
+import 'data/repositories/drift_inventory_repository.dart';
 import 'data/repositories/in_memory_inventory_repository.dart';
 import 'data/repositories/inventory_repository_contract.dart';
-import 'data/repositories/local_file_inventory_repository.dart';
 import 'features/shell/app_shell_view.dart';
 import 'services/auth_service_impl.dart';
+import 'services/database_service.dart';
 import 'services/device_features_service.dart';
 import 'services/http_rest_api_service.dart';
 import 'services/offline_sync_engine.dart';
@@ -161,16 +162,24 @@ Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
 
   final appDir = await resolveDurableStateDirectory();
-  final stateFile = File(
+  final legacyStateFile = File(
     '${appDir.path}${Platform.pathSeparator}smart_inventory_offline_state_v2.json',
   );
-  final localRepo = LocalFileInventoryRepository(stateFile: stateFile);
-  await localRepo.initializeFromDisk();
+  final driftDbFile = File(
+    '${appDir.path}${Platform.pathSeparator}smart_inventory_drift_v2.sqlite',
+  );
+  final databaseService = DatabaseService(databaseFile: driftDbFile);
+  await databaseService.initialize();
+
+  final driftRepo = DriftInventoryRepository(
+    database: databaseService.database,
+  );
+  await driftRepo.initializeFromDatabase(legacyJsonFile: legacyStateFile);
 
   runApp(
     MultiProvider(
       providers: buildSmartInventoryProviders(
-        repository: localRepo,
+        repository: driftRepo,
         useLiveHttpTransport: true,
       ),
       child: const SmartInventoryApp(),

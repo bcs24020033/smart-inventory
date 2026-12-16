@@ -1,5 +1,12 @@
 export function initSchema(db) {
   db.exec(`
+    CREATE TABLE IF NOT EXISTS schema_migrations (
+      version TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      checksum_sha256 TEXT NOT NULL,
+      applied_at TEXT NOT NULL
+    );
+
     CREATE TABLE IF NOT EXISTS users (
       id TEXT PRIMARY KEY,
       email TEXT NOT NULL UNIQUE COLLATE NOCASE,
@@ -61,7 +68,8 @@ export function initSchema(db) {
       id TEXT PRIMARY KEY,
       code TEXT NOT NULL UNIQUE,
       name TEXT NOT NULL,
-      dimension TEXT NOT NULL CHECK (dimension IN ('COUNT','MASS','VOLUME','LENGTH','PACKAGING'))
+      dimension TEXT NOT NULL CHECK (dimension IN ('COUNT','MASS','VOLUME','LENGTH','PACKAGING')),
+      unit_category TEXT NOT NULL DEFAULT 'PHYSICAL' CHECK (unit_category IN ('PHYSICAL','PACKAGING'))
     );
 
     CREATE TABLE IF NOT EXISTS unit_conversions (
@@ -349,5 +357,76 @@ export function initSchema(db) {
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL
     );
+
+    -- Gate 3 Alignment: Immutable Transaction Unit Snapshots (D11, OPEN-LED-04)
+    CREATE TABLE IF NOT EXISTS transaction_unit_snapshots (
+      id TEXT PRIMARY KEY,
+      workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+      transaction_id TEXT NOT NULL UNIQUE REFERENCES stock_transactions(id),
+      entered_unit_id TEXT NOT NULL REFERENCES units_of_measure(id),
+      base_unit_id TEXT NOT NULL REFERENCES units_of_measure(id),
+      packaging_config_id TEXT REFERENCES product_packaging_configurations(id),
+      conversion_numerator INTEGER NOT NULL CHECK (conversion_numerator > 0),
+      conversion_denominator INTEGER NOT NULL CHECK (conversion_denominator > 0),
+      entered_quantity_scaled INTEGER NOT NULL CHECK (entered_quantity_scaled > 0),
+      canonical_quantity_scaled INTEGER NOT NULL CHECK (canonical_quantity_scaled > 0),
+      created_at TEXT NOT NULL
+    );
+
+    -- Gate 3 Alignment: Per-Device Incremental Sync Cursors
+    CREATE TABLE IF NOT EXISTS sync_cursors (
+      id TEXT PRIMARY KEY,
+      workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      device_id TEXT NOT NULL,
+      last_pulled_at TEXT NOT NULL,
+      last_server_seq INTEGER NOT NULL DEFAULT 0,
+      updated_at TEXT NOT NULL,
+      UNIQUE(workspace_id, user_id, device_id)
+    );
+
+    -- Composite performance indexes matching Supabase PostgreSQL 001_initial_schema.sql
+    CREATE INDEX IF NOT EXISTS idx_refresh_tokens_user_active ON refresh_tokens(user_id, revoked_at);
+    CREATE INDEX IF NOT EXISTS idx_ws_memberships_user_status ON workspace_memberships(user_id, status);
+    CREATE INDEX IF NOT EXISTS idx_warehouses_ws_updated ON warehouses(workspace_id, updated_at);
+    CREATE INDEX IF NOT EXISTS idx_storage_locations_ws_wh ON storage_locations(workspace_id, warehouse_id);
+    CREATE INDEX IF NOT EXISTS idx_storage_locations_ws_updated ON storage_locations(workspace_id, updated_at);
+    CREATE INDEX IF NOT EXISTS idx_categories_ws_updated ON categories(workspace_id, updated_at);
+    CREATE INDEX IF NOT EXISTS idx_products_ws_category ON products(workspace_id, category_id);
+    CREATE INDEX IF NOT EXISTS idx_products_ws_updated ON products(workspace_id, updated_at);
+    CREATE INDEX IF NOT EXISTS idx_packaging_ws_product ON product_packaging_configurations(workspace_id, product_id);
+    CREATE INDEX IF NOT EXISTS idx_physical_batches_ws_expiry ON physical_batches(workspace_id, expiry_date);
+    CREATE INDEX IF NOT EXISTS idx_physical_batches_ws_product ON physical_batches(workspace_id, product_id);
+    CREATE INDEX IF NOT EXISTS idx_inv_bal_ws_product ON inventory_balances(workspace_id, product_id);
+    CREATE INDEX IF NOT EXISTS idx_inv_bal_ws_updated ON inventory_balances(workspace_id, updated_at);
+    CREATE INDEX IF NOT EXISTS idx_reservations_ws_status_exp ON inventory_reservations(workspace_id, status, expires_at);
+    CREATE INDEX IF NOT EXISTS idx_stock_tx_ws_created ON stock_transactions(workspace_id, created_at);
+    CREATE INDEX IF NOT EXISTS idx_stock_tx_ws_product ON stock_transactions(workspace_id, product_id);
+    CREATE INDEX IF NOT EXISTS idx_tx_unit_snap_ws ON transaction_unit_snapshots(workspace_id, transaction_id);
+    CREATE INDEX IF NOT EXISTS idx_tx_reversals_ws_orig ON transaction_reversals(workspace_id, original_transaction_id);
+    CREATE INDEX IF NOT EXISTS idx_stock_transfers_ws_status ON stock_transfers(workspace_id, status, updated_at);
+    CREATE INDEX IF NOT EXISTS idx_audit_logs_ws_created ON audit_logs(workspace_id, created_at);
+    CREATE INDEX IF NOT EXISTS idx_notifications_ws_created ON notifications(workspace_id, created_at);
+    CREATE INDEX IF NOT EXISTS idx_uploaded_files_ws ON uploaded_files(workspace_id, created_at);
+    CREATE INDEX IF NOT EXISTS idx_sync_idem_ws_created ON sync_idempotency_keys(workspace_id, created_at);
+    CREATE INDEX IF NOT EXISTS idx_sync_cursors_ws_user ON sync_cursors(workspace_id, user_id);
   `);
+
+  // Safe idempotent column upgrade for pre-existing local SQLite databases
+  const uomCols = db.prepare('PRAGMA table_info(units_of_measure)').all();
+  if (!uomCols.some((c) => c.name === 'unit_category')) {
+    db.exec(
+      "ALTER TABLE units_of_measure ADD COLUMN unit_category TEXT NOT NULL DEFAULT 'PHYSICAL';",
+    );
+  }
+  db.exec(
+    "UPDATE units_of_measure SET unit_category = 'PACKAGING' WHERE dimension = 'PACKAGING' AND unit_category = 'PHYSICAL';",
+  );
+
+  // Record aligned Gate 3 schema version in schema_migrations
+  const now = new Date().toISOString();
+  db.prepare(
+    `INSERT OR IGNORE INTO schema_migrations (version, name, checksum_sha256, applied_at)
+     VALUES (?, ?, ?, ?)`,
+  ).run('001', '001_initial_schema_gate3_aligned', 'gate3-sqlite-pg-parity-v1', now);
 }

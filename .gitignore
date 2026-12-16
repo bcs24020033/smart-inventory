@@ -46,3 +46,26 @@ app.*.map.json
 
 # Widget Preview related
 .widget_preview/
+
+# Gate 5 Security — Environment Secrets, Database Files, Backups & Signing Keys
+.env
+.env.*
+!.env.example
+backend/.env
+backend/.env.*
+!backend/.env.example
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+*.db
+*.db-wal
+*.db-shm
+*.corrupt.*
+backend/data/
+backend/backups/
+*.dump
+*.sql.gz
+*.keystore
+*.jks
+key.properties
+

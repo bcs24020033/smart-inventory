@@ -468,6 +468,10 @@ class InMemoryInventoryRepository implements IInventoryRepository {
     await onLocalStateMutated();
   }
 
+  @protected
+  List<WorkspaceSummary> get allKnownWorkspaces =>
+      List.unmodifiable(_workspaces);
+
   @override
   Future<List<WorkspaceSummary>> getWorkspacesForUser(String userId) async {
     final activeWsIds = _memberships
@@ -2291,12 +2295,26 @@ class InMemoryInventoryRepository implements IInventoryRepository {
     return removed;
   }
 
+  void _upsertById<T>(
+    List<T> target,
+    List<T> incoming,
+    String Function(T) idOf,
+  ) {
+    for (final item in incoming) {
+      final id = idOf(item);
+      target.removeWhere((existing) => idOf(existing) == id);
+      target.add(item);
+    }
+  }
+
   @override
   Future<void> applyServerPullSnapshot(Map<String, Object?> snapshot) async {
     final mapped = ServerSnapshotMapper.fromPullJson(snapshot);
     final ws = mapped.workspace;
     if (ws == null) return;
     final wsId = ws.id;
+    final isIncremental =
+        snapshot['syncMode']?.toString().toUpperCase() == 'INCREMENTAL';
 
     if (mapped.units.isNotEmpty) {
       _globalUnits = List.unmodifiable(mapped.units);
@@ -2305,47 +2323,63 @@ class InMemoryInventoryRepository implements IInventoryRepository {
     _workspaces.removeWhere((w) => w.id == wsId);
     _workspaces.add(ws);
 
-    _warehouses
-      ..removeWhere((w) => w.workspaceId == wsId)
-      ..addAll(mapped.warehouses);
-    _locations
-      ..removeWhere((l) => l.workspaceId == wsId)
-      ..addAll(mapped.locations);
-    _categories
-      ..removeWhere((c) => c.workspaceId == wsId)
-      ..addAll(mapped.categories);
-    _products
-      ..removeWhere((p) => p.workspaceId == wsId)
-      ..addAll(mapped.products);
-    _batches
-      ..removeWhere((b) => b.workspaceId == wsId)
-      ..addAll(mapped.batches);
-    _balances
-      ..removeWhere((b) => b.workspaceId == wsId)
-      ..addAll(mapped.balances);
-    _reservations
-      ..removeWhere((r) => r.workspaceId == wsId)
-      ..addAll(mapped.reservations);
-    _transactions
-      ..removeWhere((t) => t.workspaceId == wsId)
-      ..addAll(mapped.transactions);
-    _transfers
-      ..removeWhere((t) => t.workspaceId == wsId)
-      ..addAll(mapped.transfers);
-    _memberships
-      ..removeWhere((m) => m.workspaceId == wsId)
-      ..addAll(mapped.memberships);
-    _customRoles
-      ..removeWhere((r) => r.workspaceId == wsId)
-      ..addAll(mapped.customRoles);
-    if (mapped.auditLogs.isNotEmpty) {
-      _auditLogs
-        ..removeWhere((a) => a.workspaceId == wsId)
-        ..addAll(mapped.auditLogs);
+    if (isIncremental) {
+      _upsertById(_warehouses, mapped.warehouses, (w) => w.id);
+      _upsertById(_locations, mapped.locations, (l) => l.id);
+      _upsertById(_categories, mapped.categories, (c) => c.id);
+      _upsertById(_products, mapped.products, (p) => p.id);
+      _upsertById(_batches, mapped.batches, (b) => b.id);
+      _upsertById(_balances, mapped.balances, (b) => b.id);
+      _upsertById(_reservations, mapped.reservations, (r) => r.id);
+      _upsertById(_transactions, mapped.transactions, (t) => t.id);
+      _upsertById(_transfers, mapped.transfers, (t) => t.id);
+      _upsertById(_memberships, mapped.memberships, (m) => m.id);
+      _upsertById(_customRoles, mapped.customRoles, (r) => r.id);
+      _upsertById(_auditLogs, mapped.auditLogs, (a) => a.id);
+      _upsertById(_notifications, mapped.notifications, (n) => n.id);
+    } else {
+      _warehouses
+        ..removeWhere((w) => w.workspaceId == wsId)
+        ..addAll(mapped.warehouses);
+      _locations
+        ..removeWhere((l) => l.workspaceId == wsId)
+        ..addAll(mapped.locations);
+      _categories
+        ..removeWhere((c) => c.workspaceId == wsId)
+        ..addAll(mapped.categories);
+      _products
+        ..removeWhere((p) => p.workspaceId == wsId)
+        ..addAll(mapped.products);
+      _batches
+        ..removeWhere((b) => b.workspaceId == wsId)
+        ..addAll(mapped.batches);
+      _balances
+        ..removeWhere((b) => b.workspaceId == wsId)
+        ..addAll(mapped.balances);
+      _reservations
+        ..removeWhere((r) => r.workspaceId == wsId)
+        ..addAll(mapped.reservations);
+      _transactions
+        ..removeWhere((t) => t.workspaceId == wsId)
+        ..addAll(mapped.transactions);
+      _transfers
+        ..removeWhere((t) => t.workspaceId == wsId)
+        ..addAll(mapped.transfers);
+      _memberships
+        ..removeWhere((m) => m.workspaceId == wsId)
+        ..addAll(mapped.memberships);
+      _customRoles
+        ..removeWhere((r) => r.workspaceId == wsId)
+        ..addAll(mapped.customRoles);
+      if (mapped.auditLogs.isNotEmpty) {
+        _auditLogs
+          ..removeWhere((a) => a.workspaceId == wsId)
+          ..addAll(mapped.auditLogs);
+      }
+      _notifications
+        ..removeWhere((n) => n.workspaceId == wsId)
+        ..addAll(mapped.notifications);
     }
-    _notifications
-      ..removeWhere((n) => n.workspaceId == wsId)
-      ..addAll(mapped.notifications);
     await onLocalStateMutated();
   }
 }

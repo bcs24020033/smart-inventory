@@ -26,6 +26,34 @@ export function loadEnv(overrides = {}) {
     overrides.adminPort ?? process.env.ADMIN_PORT ?? 4001,
   );
   const host = overrides.host ?? process.env.HOST ?? '0.0.0.0';
+  const databaseUrl =
+    overrides.databaseUrl ??
+    process.env.DATABASE_URL ??
+    process.env.SUPABASE_DB_URL ??
+    '';
+  const dbDriver = String(
+    overrides.dbDriver ??
+      process.env.DB_DRIVER ??
+      (databaseUrl ? 'postgres' : 'sqlite'),
+  ).toLowerCase();
+  if (!['sqlite', 'postgres'].includes(dbDriver)) {
+    throw new Error(
+      `CONFIG_ERROR: Unsupported DB_DRIVER "${dbDriver}". Expected sqlite or postgres.`,
+    );
+  }
+  const supabaseDbSsl = String(
+    overrides.supabaseDbSsl ??
+      process.env.SUPABASE_DB_SSL ??
+      (nodeEnv === 'production' ? 'require' : 'require'),
+  ).toLowerCase();
+  const pgPoolMax = Number(
+    overrides.pgPoolMax ?? process.env.PG_POOL_MAX ?? 10,
+  );
+  const pgStatementTimeoutMs = Number(
+    overrides.pgStatementTimeoutMs ??
+      process.env.PG_STATEMENT_TIMEOUT_MS ??
+      15000,
+  );
   const dbPath =
     overrides.dbPath ??
     process.env.DB_PATH ??
@@ -123,6 +151,18 @@ export function loadEnv(overrides = {}) {
         'SECURITY_CONFIG_ERROR: Production forbids wildcard CORS_ORIGIN="*". Configure explicit allowed origins.',
       );
     }
+    if (dbDriver === 'postgres') {
+      if (!databaseUrl) {
+        throw new Error(
+          'SECURITY_CONFIG_ERROR: Production DB_DRIVER=postgres requires explicit DATABASE_URL / SUPABASE_DB_URL.',
+        );
+      }
+      if (supabaseDbSsl === 'disable' || supabaseDbSsl === 'false') {
+        throw new Error(
+          'SECURITY_CONFIG_ERROR: Production PostgreSQL connections must use TLS (SUPABASE_DB_SSL=require or verify-full).',
+        );
+      }
+    }
   }
 
   return {
@@ -130,6 +170,11 @@ export function loadEnv(overrides = {}) {
     port,
     adminPort,
     host,
+    dbDriver,
+    databaseUrl,
+    supabaseDbSsl,
+    pgPoolMax,
+    pgStatementTimeoutMs,
     dbPath,
     uploadDir,
     jwtSecret,

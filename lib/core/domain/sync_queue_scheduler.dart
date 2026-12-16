@@ -127,6 +127,10 @@ class SyncQueueItemSnapshot {
     SyncOperationStatus? status,
     DateTime? processingStartedAt,
     bool clearProcessingStartedAt = false,
+    String? expectedVersionOrEtag,
+    Map<String, Object?>? payload,
+    String? idempotencyKey,
+    String? payloadHash,
     EmbeddedSyncAck? embeddedAck,
     int? attemptCount,
     String? lastErrorMessage,
@@ -140,20 +144,21 @@ class SyncQueueItemSnapshot {
       workspaceId: workspaceId,
       aggregateType: aggregateType,
       aggregateId: aggregateId,
-      idempotencyKey: idempotencyKey,
-      payloadHash: payloadHash,
+      idempotencyKey: idempotencyKey ?? this.idempotencyKey,
+      payloadHash: payloadHash ?? this.payloadHash,
       sequenceOrder: sequenceOrder,
       createdAt: createdAt,
       status: status ?? this.status,
       processingStartedAt: clearProcessingStartedAt
           ? null
           : (processingStartedAt ?? this.processingStartedAt),
-      expectedVersionOrEtag: expectedVersionOrEtag,
+      expectedVersionOrEtag:
+          expectedVersionOrEtag ?? this.expectedVersionOrEtag,
       embeddedAck: embeddedAck ?? this.embeddedAck,
       httpMethod: httpMethod,
       endpointPath: endpointPath,
       operationType: operationType,
-      payload: payload,
+      payload: payload ?? this.payload,
       attemptCount: clearDiagnostics ? 0 : (attemptCount ?? this.attemptCount),
       lastErrorMessage: clearDiagnostics
           ? null
