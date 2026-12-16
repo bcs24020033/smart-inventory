@@ -7,7 +7,16 @@ library;
 
 import '../core/domain/sync_queue_scheduler.dart';
 
-/// Authenticated user session bound to an active Workspace context (D01).
+/// Architecture A authentication realm isolating User (port 4000) and Admin (port 4001) sessions.
+enum AuthRealm {
+  user,
+  admin;
+
+  String get audience =>
+      this == AuthRealm.admin ? 'smart-inventory-admin' : 'smart-inventory-user';
+}
+
+/// Authenticated user session bound to an active Workspace context and isolated realm (D01).
 class AuthSession {
   final String userId;
   final String accessToken;
@@ -15,6 +24,8 @@ class AuthSession {
   final String? activeWorkspaceId;
   final DateTime expiresAt;
   final bool isGuest;
+  final AuthRealm realm;
+  final String audience;
 
   const AuthSession({
     required this.userId,
@@ -23,7 +34,15 @@ class AuthSession {
     this.refreshToken,
     this.activeWorkspaceId,
     this.isGuest = false,
-  });
+    this.realm = AuthRealm.user,
+    String? audience,
+  }) : audience =
+           audience ??
+           (realm == AuthRealm.admin
+               ? 'smart-inventory-admin'
+               : 'smart-inventory-user');
+
+  bool get isAdminRealm => realm == AuthRealm.admin && !isGuest;
 
   bool isExpired(DateTime now) => !now.isBefore(expiresAt);
 }

@@ -1,8 +1,7 @@
 /// Liquid Glass Authentication Screen with Adaptive Light/Dark Mode support.
-/// Provides all three mandatory authentication entry paths:
-/// 1. User Login (Email + Password)
-/// 2. User Registration (Full Name + Email + Password + Confirm Password)
-/// 3. Guest Access (Continue as Guest into isolated Read-Only Demo Workspace)
+/// Provides TWO clearly distinguished login portals plus Registration & Guest Mode:
+/// 1. User Login (Port 4000 • `smart-inventory-user`): Sign In, Register, Guest Mode
+/// 2. Admin Login (Port 4001 • `smart-inventory-admin`): Authorized OWNER/ADMIN/MANAGER only
 library;
 
 import 'package:flutter/material.dart';
@@ -20,7 +19,9 @@ import '../../views/components/glass_ui_kit.dart';
 import '../../views/components/status_chip.dart';
 import '../sync/sync_monitor_view.dart';
 
-enum _AuthEntryMode { login, register }
+enum _LoginPortal { user, admin }
+
+enum _UserEntryMode { login, register }
 
 class LoginView extends StatefulWidget {
   const LoginView({super.key});
@@ -30,7 +31,8 @@ class LoginView extends StatefulWidget {
 }
 
 class _LoginViewState extends State<LoginView> {
-  _AuthEntryMode _mode = _AuthEntryMode.login;
+  _LoginPortal _portal = _LoginPortal.user;
+  _UserEntryMode _userMode = _UserEntryMode.login;
   final _fullNameController = TextEditingController();
   final _emailController = TextEditingController();
   final _passwordController = TextEditingController();
@@ -48,10 +50,21 @@ class _LoginViewState extends State<LoginView> {
     super.dispose();
   }
 
-  void _switchMode(_AuthEntryMode next, AuthWorkspaceViewModel authVm) {
+  void _switchPortal(_LoginPortal next, AuthWorkspaceViewModel authVm) {
     authVm.clearError();
     setState(() {
-      _mode = next;
+      _portal = next;
+      if (next == _LoginPortal.admin) {
+        _userMode = _UserEntryMode.login;
+      }
+      _localValidationError = null;
+    });
+  }
+
+  void _switchUserMode(_UserEntryMode next, AuthWorkspaceViewModel authVm) {
+    authVm.clearError();
+    setState(() {
+      _userMode = next;
       _localValidationError = null;
     });
   }
@@ -59,7 +72,15 @@ class _LoginViewState extends State<LoginView> {
   Future<void> _submit(AuthWorkspaceViewModel authVm) async {
     setState(() => _localValidationError = null);
 
-    if (_mode == _AuthEntryMode.register) {
+    if (_portal == _LoginPortal.admin) {
+      await authVm.signInAsAdmin(
+        email: _emailController.text,
+        password: _passwordController.text,
+      );
+      return;
+    }
+
+    if (_userMode == _UserEntryMode.register) {
       final name = _fullNameController.text.trim();
       final email = _emailController.text.trim();
       final password = _passwordController.text;
@@ -127,7 +148,8 @@ class _LoginViewState extends State<LoginView> {
     final brightness = Theme.of(context).brightness;
     final primary = AppColors.primaryFor(brightness);
     final activeError = _localValidationError ?? authVm.errorMessage;
-    final isRegister = _mode == _AuthEntryMode.register;
+    final isAdminPortal = _portal == _LoginPortal.admin;
+    final isRegister = !isAdminPortal && _userMode == _UserEntryMode.register;
 
     return GlassScaffold(
       appBar: AppBar(
@@ -166,7 +188,9 @@ class _LoginViewState extends State<LoginView> {
                               borderRadius: AppRadius.borderRadiusMd,
                             ),
                             child: Icon(
-                              Icons.inventory_2_rounded,
+                              isAdminPortal
+                                  ? Icons.admin_panel_settings_rounded
+                                  : Icons.inventory_2_rounded,
                               color: primary,
                               size: 28,
                             ),
@@ -177,14 +201,18 @@ class _LoginViewState extends State<LoginView> {
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
                                 Text(
-                                  isRegister
+                                  isAdminPortal
+                                      ? 'Admin Portal Login'
+                                      : isRegister
                                       ? 'Create Account'
                                       : 'Welcome Back',
                                   style: Theme.of(context).textTheme.titleLarge,
                                 ),
                                 const SizedBox(height: 2),
                                 Text(
-                                  'Multi-Workspace Offline-First Inventory',
+                                  isAdminPortal
+                                      ? 'Independent Admin Backend • Port 4001'
+                                      : 'Multi-Workspace Offline-First Inventory',
                                   style: Theme.of(context).textTheme.labelSmall,
                                 ),
                               ],
@@ -193,40 +221,95 @@ class _LoginViewState extends State<LoginView> {
                         ],
                       ),
                       const SizedBox(height: AppSpacing.md),
-                      const Wrap(
+                      Wrap(
                         spacing: AppSpacing.xs,
                         runSpacing: AppSpacing.xs,
                         children: [
-                          StatusChip(
-                            label: 'Offline-First',
-                            type: StatusChipType.fresh,
-                            icon: Icons.cloud_done_outlined,
-                          ),
-                          StatusChip(
-                            label: 'RBAC Enforced',
-                            type: StatusChipType.info,
-                            icon: Icons.verified_user_outlined,
-                          ),
+                          if (isAdminPortal) ...[
+                            const StatusChip(
+                              label: 'OWNER • ADMIN • MANAGER',
+                              type: StatusChipType.warning,
+                              icon: Icons.shield_outlined,
+                            ),
+                            const StatusChip(
+                              label: 'smart-inventory-admin',
+                              type: StatusChipType.info,
+                              icon: Icons.key_outlined,
+                            ),
+                          ] else ...[
+                            const StatusChip(
+                              label: 'Offline-First',
+                              type: StatusChipType.fresh,
+                              icon: Icons.cloud_done_outlined,
+                            ),
+                            const StatusChip(
+                              label: 'RBAC Enforced',
+                              type: StatusChipType.info,
+                              icon: Icons.verified_user_outlined,
+                            ),
+                          ],
                         ],
                       ),
                       const SizedBox(height: AppSpacing.md),
-                      SegmentedButton<_AuthEntryMode>(
+                      // Primary Portal Switcher: User Login (Port 4000) vs Admin Login (Port 4001)
+                      SegmentedButton<_LoginPortal>(
+                        key: const Key('login_portal_selector'),
                         showSelectedIcon: false,
                         segments: const [
                           ButtonSegment(
-                            value: _AuthEntryMode.login,
-                            label: Text('Sign In'),
-                            icon: Icon(Icons.login_rounded, size: 16),
+                            value: _LoginPortal.user,
+                            label: Text('User Login'),
+                            icon: Icon(Icons.person_outline_rounded, size: 16),
                           ),
                           ButtonSegment(
-                            value: _AuthEntryMode.register,
-                            label: Text('Register'),
-                            icon: Icon(Icons.person_add_outlined, size: 16),
+                            value: _LoginPortal.admin,
+                            label: Text('Admin Login'),
+                            icon: Icon(
+                              Icons.admin_panel_settings_outlined,
+                              size: 16,
+                            ),
                           ),
                         ],
-                        selected: {_mode},
-                        onSelectionChanged: (s) => _switchMode(s.first, authVm),
+                        selected: {_portal},
+                        onSelectionChanged: (s) =>
+                            _switchPortal(s.first, authVm),
                       ),
+                      if (!isAdminPortal) ...[
+                        const SizedBox(height: AppSpacing.sm),
+                        SegmentedButton<_UserEntryMode>(
+                          key: const Key('user_auth_mode_selector'),
+                          showSelectedIcon: false,
+                          segments: const [
+                            ButtonSegment(
+                              value: _UserEntryMode.login,
+                              label: Text('Sign In'),
+                              icon: Icon(Icons.login_rounded, size: 16),
+                            ),
+                            ButtonSegment(
+                              value: _UserEntryMode.register,
+                              label: Text('Register'),
+                              icon: Icon(Icons.person_add_outlined, size: 16),
+                            ),
+                          ],
+                          selected: {_userMode},
+                          onSelectionChanged: (s) =>
+                              _switchUserMode(s.first, authVm),
+                        ),
+                      ] else ...[
+                        const SizedBox(height: AppSpacing.sm),
+                        Container(
+                          padding: const EdgeInsets.all(10),
+                          decoration: BoxDecoration(
+                            color: primary.withAlpha(20),
+                            borderRadius: AppRadius.borderRadiusSm,
+                          ),
+                          child: Text(
+                            'Administrator access is verified server-side on port 4001. '
+                            'Normal STAFF and GUEST accounts are rejected with HTTP 403.',
+                            style: Theme.of(context).textTheme.labelSmall,
+                          ),
+                        ),
+                      ],
                       const SizedBox(height: AppSpacing.md),
                       if (activeError != null) ...[
                         GlassErrorBanner(
@@ -251,7 +334,7 @@ class _LoginViewState extends State<LoginView> {
                       ],
                       GlassTextField(
                         controller: _emailController,
-                        label: 'Work Email',
+                        label: isAdminPortal ? 'Admin Email' : 'Work Email',
                         hint: 'owner@smartinventory.app',
                         prefixIcon: Icons.email_outlined,
                         keyboardType: TextInputType.emailAddress,
@@ -311,35 +394,44 @@ class _LoginViewState extends State<LoginView> {
                       ],
                       const SizedBox(height: AppSpacing.lg),
                       GlassButton(
-                        label: isRegister
+                        label: isAdminPortal
+                            ? 'Sign In to Admin Portal'
+                            : isRegister
                             ? 'Create Account'
                             : 'Sign In Securely',
-                        icon: isRegister
+                        icon: isAdminPortal
+                            ? Icons.admin_panel_settings_rounded
+                            : isRegister
                             ? Icons.person_add_alt_1_rounded
                             : Icons.login_rounded,
                         isLoading: authVm.isLoading,
                         onPressed: () => _submit(authVm),
                       ),
+                      if (!isAdminPortal) ...[
+                        const SizedBox(height: AppSpacing.sm),
+                        const Divider(),
+                        const SizedBox(height: AppSpacing.xs),
+                        GlassButton(
+                          label: 'Continue as Guest',
+                          icon: Icons.explore_outlined,
+                          isPrimary: false,
+                          isLoading: authVm.isLoading,
+                          onPressed: () => _continueAsGuest(authVm),
+                        ),
+                        const SizedBox(height: AppSpacing.xs),
+                        Text(
+                          'Guest Mode opens an isolated, read-only Demo Workspace with sample inventory data. No account required.',
+                          textAlign: TextAlign.center,
+                          style: Theme.of(context).textTheme.labelSmall,
+                        ),
+                      ],
                       const SizedBox(height: AppSpacing.sm),
-                      const Divider(),
-                      const SizedBox(height: AppSpacing.xs),
-                      GlassButton(
-                        label: 'Continue as Guest',
-                        icon: Icons.explore_outlined,
-                        isPrimary: false,
-                        isLoading: authVm.isLoading,
-                        onPressed: () => _continueAsGuest(authVm),
-                      ),
-                      const SizedBox(height: AppSpacing.xs),
                       Text(
-                        'Guest Mode opens an isolated, read-only Demo Workspace with sample inventory data. No account required.',
-                        textAlign: TextAlign.center,
-                        style: Theme.of(context).textTheme.labelSmall,
-                      ),
-                      const SizedBox(height: AppSpacing.sm),
-                      Text(
-                        'Endpoint: ${syncVm.configuredApiBaseUrl}\n'
-                        'Session tokens persist via FlutterSecureStorage.',
+                        isAdminPortal
+                            ? 'Admin Endpoint: ${syncVm.configuredAdminApiBaseUrl}\n'
+                                  'Isolated admin tokens persist via FlutterSecureStorage.'
+                            : 'Endpoint: ${syncVm.configuredApiBaseUrl}\n'
+                                  'Session tokens persist via FlutterSecureStorage.',
                         textAlign: TextAlign.center,
                         style: Theme.of(context).textTheme.labelSmall,
                       ),

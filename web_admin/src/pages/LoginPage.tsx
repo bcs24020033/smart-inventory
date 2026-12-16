@@ -222,7 +222,7 @@ export function LoginPage({
               {guestLoading ? 'Opening Demo Workspace…' : 'Continue as Guest (Demo Workspace)'}
             </button>
             <div style={{ fontSize: '0.76rem', color: 'var(--text-muted)', textAlign: 'center' }}>
-              Guest Mode opens an isolated, read-only Demo Workspace with sample inventory data. No account required.
+              Guest Mode opens an isolated, read-only Demo Workspace with sample inventory data. Note: Independent Admin Backend (:4001) enforces OWNER/ADMIN/MANAGER sign-in and rejects Guest/Self-Registration with HTTP 403 unless running in unified demo mode.
             </div>
           </div>
         </GlassCard>

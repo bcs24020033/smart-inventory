@@ -1,110 +1,96 @@
-# Smart Inventory — Deployment Preparation Guide (Free-First)
+# Smart Inventory — Free-First Deployment Preparation Guide (Architecture A + Supabase)
 
-> **Governance Notice:** This guide prepares Smart Inventory for local, containerized, and free-tier cloud deployment. No external deployment, store publishing, or secret injection has been executed automatically.
-
----
-
-## 1. Architecture Overview
-
-| Component | Runtime / Build Output | Recommended Free-First Host | Local Default |
-|---|---|---|---|
-| **Backend REST API + Central SQLite DB** | Node.js 24+ (`node:sqlite` + Fastify 5) | Docker / Render Free Web Service / Railway Trial | `http://localhost:4000/api/v1` |
-| **React Web Admin** | Vite static bundle (`web_admin/dist/`) | Render Static Site / Cloudflare Pages / Vercel Hobby | `http://localhost:5173` |
-| **Flutter Android Mobile App** | Android APK (`build/app/outputs/flutter-apk/app-debug.apk` or signed release AAB) | Internal sideload / Play Internal Testing | Emulator `10.0.2.2:4000/api/v1` |
+> **Honest Deployment Status:**
+> - **Supabase PostgreSQL 17.12 (Frankfurt Cloud):** **LIVE & MIGRATED** (`001`–`003`, 26 tables, 21 forced RLS policies, 7 seeded UOMs).
+> - **User Backend (Port 4000) & Independent Admin Backend (Port 4001):** **LOCAL + SUPABASE CLOUD VERIFIED** (`http://localhost:4000/api/v1`, `http://localhost:4001/api/v1`, Emulator `http://10.0.2.2:4000/api/v1` & `http://10.0.2.2:4001/api/v1`). **NOT YET DEPLOYED TO A PUBLIC HTTPS HOST** (no cloud hosting CLI or account token is authenticated locally).
+> - **React Web Admin (`web_admin/`):** **PRODUCTION BUNDLE BUILT (`web_admin/dist/`) & LOCAL VERIFIED** (`http://localhost:5173`). **NOT YET DEPLOYED TO A PUBLIC HTTPS HOST.**
+> - **Flutter Android App:** **DEBUG APK BUILT & EMULATOR-VERIFIED** (`build/app/outputs/flutter-apk/app-debug.apk`). Release signing requires an authorized Android upload keystore.
 
 ---
 
-## 2. Local Development Startup (3-Tier Stack)
+## 1. Architecture A Deployment Topology
 
-### 2.1 Backend API + Central SQLite Database
+| Component | Runtime / Artifact | Local / Emulator Endpoint | Free-First Public Host (No Bank Card) | Public Status |
+|---|---|---|---|---|
+| **Shared Cloud Database** | Supabase PostgreSQL 17.12 (Frankfurt, Nano, Session Pooler) | `aws-0-eu-central-1.pooler.supabase.com:5432` | **Supabase Free Plan** | **LIVE & MIGRATED** |
+| **User Backend API** | Fastify 5 + Node.js (`backend/src/server.js`) | `http://localhost:4000/api/v1` (Emulator: `10.0.2.2:4000`) | Render Free Web Service (Docker) | Prepared (`render.yaml`, `Dockerfile`) |
+| **Independent Admin Backend API** | Fastify 5 + Node.js (`backend/src/adminServer.js`) | `http://localhost:4001/api/v1` (Emulator: `10.0.2.2:4001`) | Render Free Web Service (Docker) | Prepared (`render.yaml`, `Dockerfile`) |
+| **React Web Admin Console** | Vite 6 + React 19 static bundle (`web_admin/dist/`) | `http://localhost:5173` | Vercel Hobby / Cloudflare Pages / Render Static | Prepared (`web_admin/vercel.json`, `render.yaml`) |
+| **Flutter Android Mobile App** | Android Debug APK (`app-debug.apk`) + Offline Drift SQLite | Dual Login: `10.0.2.2:4000` (User) & `10.0.2.2:4001` (Admin) | Direct APK sideload / Play Internal Testing | Debug APK Built & Emulator Verified |
+
+---
+
+## 2. Local Development & Demo Startup (Connected to Live Supabase Cloud)
+
+### 2.1 Dual Backends (User Port 4000 + Admin Port 4001)
+Ensure `backend/.env` exists (copied from `backend/.env.example`, ignored by Git) with:
+- `DB_DRIVER=postgres`
+- `DATABASE_URL=<Supabase Session Pooler URI with URL-encoded password>`
+- `SUPABASE_DB_SSL=require`
+- `PG_POOL_MAX=5`
+- Distinct 64-hex `USER_JWT_SECRET` and `ADMIN_JWT_SECRET`
+
+Start both services sharing one PostgreSQL pool:
 ```powershell
-cd <repo-root>\backend
-copy .env.example .env
+cd C:\Users\Ling\StudioProjects\smart_inventory\backend
 npm ci
-npm start
+npm run start:all
 ```
-Verify health:
+Verify both health endpoints:
 ```powershell
 Invoke-RestMethod http://127.0.0.1:4000/api/v1/health
+Invoke-RestMethod http://127.0.0.1:4001/api/v1/health
 ```
+Both return `"dbDriver": "postgres"` with isolated `authAudience` (`smart-inventory-user` vs `smart-inventory-admin`).
 
-### 2.2 React Web Admin Console
+### 2.2 React Web Admin Console (Port 5173 -> Port 4001)
 ```powershell
-cd <repo-root>\web_admin
-copy .env.example .env
+cd C:\Users\Ling\StudioProjects\smart_inventory\web_admin
 npm ci
 npm run dev
 ```
-Open `http://localhost:5173` in a browser.
+Open `http://localhost:5173`. `web_admin` defaults to `VITE_ADMIN_API_BASE_URL=http://localhost:4001/api/v1`.
 
-### 2.3 Flutter Android App
-- **Android Emulator** (uses default `http://10.0.2.2:4000/api/v1`):
+### 2.3 Flutter Android App (Dual User & Admin Login)
+- **Android Emulator** (defaults to `http://10.0.2.2:4000/api/v1` and `http://10.0.2.2:4001/api/v1`):
   ```powershell
-  cd <repo-root>
+  cd C:\Users\Ling\StudioProjects\smart_inventory
   flutter run
   ```
-- **Physical Android Device on LAN** (or production HTTPS backend):
+- **Physical Android Device on LAN or Cloud HTTPS:**
+  - Configure endpoints live in the app via **Configure Server URL** on the Login screen (persists in `FlutterSecureStorage`), OR build with compile-time defines:
   ```powershell
-  flutter run --dart-define=API_BASE_URL=https://api.your-domain.com/api/v1
+  flutter build apk --debug `
+    --dart-define=API_BASE_URL=https://smart-inventory-user-api.onrender.com/api/v1 `
+    --dart-define=ADMIN_API_BASE_URL=https://smart-inventory-admin-api.onrender.com/api/v1
   ```
-- **Debug APK Build:**
-  ```powershell
-  flutter build apk --debug
-  ```
-- **Release APK / AAB Build (requires Android keystore):**
-  ```powershell
-  flutter build appbundle --release --dart-define=API_BASE_URL=https://api.your-domain.com/api/v1
-  ```
-  > Never pass `--dart-define=ENABLE_QA_TOOLS=true` in production builds; QA role simulation and mock transport selectors remain disabled (`false`) by default (`AUD-CRIT-03`).
 
 ---
 
-## 3. Containerized Deployment (Docker)
+## 3. Free-First Public Cloud Deployment Plan (Zero Bank Card Required)
 
-```bash
-cd backend
-docker build -t smart-inventory-api:1.0.0 .
-docker run -d \
-  --name smart-inventory-api \
-  -p 4000:4000 \
-  -v smart_inv_data:/data \
-  -v smart_inv_uploads:/uploads \
-  -e JWT_SECRET="$(openssl rand -hex 32)" \
-  -e CORS_ORIGIN="https://admin.your-domain.com" \
-  smart-inventory-api:1.0.0
-```
-- The container runs as non-root `appuser`.
-- Built-in `HEALTHCHECK` polls `http://127.0.0.1:4000/api/v1/health` every 30s.
-- Mount `/data` and `/uploads` on persistent volumes so SQLite WAL state and uploaded product images survive restarts.
+### 3.1 Option A — Render Free Blueprint (`render.yaml`, Recommended Single-Platform)
+Render Free Web Services and Static Sites do **not** require a credit card (note: free web services spin down after 15 minutes of inactivity and cold-start in ~30–50 seconds; all persistent state lives safely in Supabase Cloud PostgreSQL).
+1. Push your verified branch/release to `https://github.com/bcs24020033/smart-inventory` (human approval required before pushing to `main`).
+2. Sign in to [Render](https://render.com) with GitHub -> **New + -> Blueprint** -> select `bcs24020033/smart-inventory`.
+3. Render reads `render.yaml` and creates:
+   - `smart-inventory-user-api` (Docker, `node src/server.js`, health `/api/v1/health`)
+   - `smart-inventory-admin-api` (Docker, `node src/adminServer.js`, health `/api/v1/health`)
+   - `smart-inventory-web-admin` (Static Site from `web_admin/dist`)
+4. In Render Dashboard Environment Variables, paste `DATABASE_URL` (Supabase Frankfurt Session Pooler URI) into both backend services and confirm `CORS_ORIGIN` matches the exact `https://*.onrender.com` URL of `smart-inventory-web-admin`.
+5. Verify both `GET /api/v1/health` URLs return HTTP 200 with `"dbDriver": "postgres"`.
 
----
-
-## 4. Free-Tier Cloud Deployment Blueprints
-
-### 4.1 Render (Blueprint Included: `render.yaml`)
-1. Push the repository to a private Git repository.
-2. In Render Dashboard -> **New + -> Blueprint**, select `render.yaml`.
-3. Render provisions:
-   - `smart-inventory-api` (Docker runtime, auto-generated `JWT_SECRET`, `/api/v1/health` check).
-   - `smart-inventory-admin` (Static Site from `web_admin/dist` with SPA rewrite `/* -> /index.html`).
-4. Update `CORS_ORIGIN` on the API service and `VITE_API_BASE_URL` on the static site to match their exact `https://*.onrender.com` URLs.
-5. **SQLite Persistence Caveat on Free Tier:** Render's free tier uses an ephemeral filesystem that resets on redeploy/sleep. For durable free-tier cloud persistence, attach a Render Persistent Disk (Starter) OR swap the database adapter to free-tier managed PostgreSQL (Neon / Supabase) using the identical schema DDL in `backend/src/db/schema.js`.
-
-### 4.2 Cloudflare Pages (Alternative for React Web Admin)
-- **Root directory:** `web_admin`
-- **Build command:** `npm ci && npm run build`
-- **Output directory:** `dist`
-- **Environment variable:** `VITE_API_BASE_URL=https://smart-inventory-api.onrender.com/api/v1`
+### 3.2 Option B — Vercel Hobby / Cloudflare Pages for Web Admin + Render Free for Backends
+- **Vercel Hobby (No card required):** Import GitHub repo, set Root Directory = `web_admin` (`web_admin/vercel.json` is pre-configured with SPA rewrites and security headers), set `VITE_ADMIN_API_BASE_URL=https://<your-admin-backend>/api/v1`.
+- **Cloudflare Pages (No card required):** Root = `web_admin`, Build = `npm ci && npm run build`, Output = `dist`, Env = `VITE_ADMIN_API_BASE_URL`.
+- **Important Note on Koyeb / Railway / Fly.io:** Koyeb/Fly.io typically require card verification for anti-abuse; Railway trial credits expire after 30 days. Therefore **Supabase Free + Render Free + Vercel Hobby / Cloudflare Pages** is the most reliable zero-card stack.
 
 ---
 
-## 5. Production Security Hardening Checklist
+## 4. Production Security Hardening Checklist
 
-Before exposing Smart Inventory to real production traffic:
-1. **TLS/HTTPS Everywhere:** Terminate TLS 1.3 at the reverse proxy/edge (Render/Cloudflare/Nginx). Remove cleartext `localhost`/`10.0.2.2` exceptions from `android/app/src/main/res/xml/network_security_config.xml` for release builds (`cleartextTrafficPermitted="false"` globally).
-2. **Strong Secrets:** Replace the default development `JWT_SECRET` with a 256-bit cryptographically random secret stored in the platform secret manager.
-3. **Seeded Accounts:** Disable or replace the 4 seeded demo accounts (`SmartInv2026!`) before production onboarding, or force immediate password rotation on first login.
-4. **Strict CORS:** Never use `CORS_ORIGIN=*` in production; allow only the exact Web Admin HTTPS origin.
-5. **Rate Limiting & Reverse Proxy:** Enable reverse-proxy rate limiting on `/api/v1/auth/login` and `/api/v1/sync/mutations` (in addition to backend security headers `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`).
-6. **Android Signing & ProGuard/R8:** Configure a release keystore in `android/key.properties` (never committed to Git) and enable R8 shrinking/obfuscation.
-7. **F2.1 Database Approval Gate:** Once human Gate 1 & Tier-2 Gate 2 sign-off is formally granted, implement Flutter Drift F2.2 SQLite persistence to replace the pre-F2.2 atomic JSON disk repository (`LocalFileInventoryRepository`).
+1. **Isolated JWT Secrets:** `USER_JWT_SECRET` and `ADMIN_JWT_SECRET` MUST be distinct 256-bit random values; production startup fails fast if identical or weak.
+2. **Strict CORS:** Never use `*` in production; set `CORS_ORIGIN` to the exact HTTPS Web Admin origin.
+3. **TLS Everywhere:** Keep `SUPABASE_DB_SSL=require` (or `verify-full` with CA cert) and enforce HTTPS on public endpoints. For Android release builds, disable cleartext traffic in `network_security_config.xml`.
+4. **No Demo Credentials in Production:** `SEED_DEMO` defaults to `false` in production and `/api/v1/auth/guest` is disabled when `NODE_ENV=production`.
+5. **Android Release Signing:** Create a dedicated release keystore outside the repo (`android/key.properties`, git-ignored) and replace the debug signing placeholder in `android/app/build.gradle.kts` before Play Store / release distribution.

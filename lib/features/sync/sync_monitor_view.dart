@@ -303,24 +303,34 @@ class _EditApiUrlSheet extends StatefulWidget {
 
 class _EditApiUrlSheetState extends State<_EditApiUrlSheet> {
   late final TextEditingController _urlCtrl;
+  late final TextEditingController _adminUrlCtrl;
   String? _errorText;
 
   @override
   void initState() {
     super.initState();
     _urlCtrl = TextEditingController(text: widget.syncVm.configuredApiBaseUrl);
+    _adminUrlCtrl = TextEditingController(
+      text: widget.syncVm.configuredAdminApiBaseUrl,
+    );
   }
 
   @override
   void dispose() {
     _urlCtrl.dispose();
+    _adminUrlCtrl.dispose();
     super.dispose();
   }
 
   void _save() {
-    final err = widget.syncVm.updateApiBaseUrl(_urlCtrl.text);
-    if (err != null) {
-      setState(() => _errorText = err);
+    final userErr = widget.syncVm.updateApiBaseUrl(_urlCtrl.text);
+    if (userErr != null) {
+      setState(() => _errorText = userErr);
+      return;
+    }
+    final adminErr = widget.syncVm.updateAdminApiBaseUrl(_adminUrlCtrl.text);
+    if (adminErr != null) {
+      setState(() => _errorText = adminErr);
       return;
     }
     Navigator.of(context).pop();
@@ -340,8 +350,8 @@ class _EditApiUrlSheetState extends State<_EditApiUrlSheet> {
           ),
           const SizedBox(height: AppSpacing.xs),
           Text(
-            'Updates live HttpRestApiService target and persists across restarts '
-            '(e.g. $kDefaultApiBaseUrl or http://<LAN-IP>:4000/api/v1).',
+            'User Backend (Port 4000) & Independent Admin Backend (Port 4001). '
+            'Persists across restarts.',
             style: Theme.of(context).textTheme.labelSmall,
           ),
           const SizedBox(height: AppSpacing.md),
@@ -352,7 +362,17 @@ class _EditApiUrlSheetState extends State<_EditApiUrlSheet> {
           GlassTextField(
             controller: _urlCtrl,
             label: 'REST API Base URL',
+            hint: 'http://10.0.2.2:4000/api/v1 (User Backend)',
             prefixIcon: Icons.link_rounded,
+            keyboardType: TextInputType.url,
+            textInputAction: TextInputAction.next,
+          ),
+          const SizedBox(height: AppSpacing.sm),
+          GlassTextField(
+            controller: _adminUrlCtrl,
+            label: 'Admin Backend URL (Port 4001)',
+            hint: 'http://10.0.2.2:4001/api/v1 (Admin Backend)',
+            prefixIcon: Icons.admin_panel_settings_outlined,
             keyboardType: TextInputType.url,
             textInputAction: TextInputAction.done,
             onSubmitted: (_) => _save(),
@@ -362,11 +382,12 @@ class _EditApiUrlSheetState extends State<_EditApiUrlSheet> {
             children: [
               Expanded(
                 child: GlassButton(
-                  label: 'Reset Default',
+                  label: 'Reset Defaults',
                   icon: Icons.restart_alt_rounded,
                   isPrimary: false,
                   onPressed: () async {
                     await widget.syncVm.resetApiBaseUrlToDefault();
+                    await widget.syncVm.resetAdminApiBaseUrlToDefault();
                     if (!context.mounted) return;
                     Navigator.of(context).pop();
                   },

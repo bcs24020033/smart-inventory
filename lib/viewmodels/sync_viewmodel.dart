@@ -36,11 +36,14 @@ class SyncNotificationEvent {
 
 class SyncViewModel extends ChangeNotifier {
   static const String apiBaseUrlStorageKey = 'smart_inventory_api_base_url_v1';
+  static const String adminApiBaseUrlStorageKey =
+      'smart_inventory_admin_api_base_url_v1';
 
   final IInventoryRepository _repository;
   final OfflineSyncEngine _syncEngine;
   final ConnectivityServiceImpl _connectivity;
   final HttpRestApiService? _httpApi;
+  final HttpRestApiService? _adminHttpApi;
   final SimulatedOfflineRestApiService? _simulatedApi;
   final DeviceFeaturesService? _deviceFeatures;
   final ISecureStorageService? _secureStorage;
@@ -51,6 +54,7 @@ class SyncViewModel extends ChangeNotifier {
   int _lastRecoveredCount = 0;
   String? _statusMessage;
   String _configuredApiBaseUrl;
+  String _configuredAdminApiBaseUrl;
   List<SyncQueueItemSnapshot> _queueItems = const [];
   List<SyncQueueItemSnapshot> _allQueueItems = const [];
   StreamSubscription<bool>? _connectivitySub;
@@ -85,12 +89,16 @@ class SyncViewModel extends ChangeNotifier {
     required this._syncEngine,
     required this._connectivity,
     HttpRestApiService? httpApi,
+    HttpRestApiService? adminHttpApi,
     this._simulatedApi,
     this._deviceFeatures,
     this._secureStorage,
   }) : _httpApi = httpApi,
+       _adminHttpApi = adminHttpApi,
        _configuredApiBaseUrl =
-           httpApi?.baseUri.toString() ?? kDefaultApiBaseUrl {
+           httpApi?.baseUri.toString() ?? kDefaultApiBaseUrl,
+       _configuredAdminApiBaseUrl =
+           adminHttpApi?.baseUri.toString() ?? kDefaultAdminApiBaseUrl {
     _connectivitySub = _connectivity.connectivityChanges.listen((online) {
       _statusMessage = online
           ? 'Network restored — syncing queued mutations.'
@@ -123,25 +131,41 @@ class SyncViewModel extends ChangeNotifier {
     super.dispose();
   }
 
-  /// Restores a previously saved custom REST API base URL from secure storage.
+  /// Restores previously saved custom User & Admin REST API base URLs from secure storage.
   Future<void> loadPersistedApiBaseUrl() async {
     final storage = _secureStorage;
     if (storage == null) return;
+    var changed = false;
     try {
       final stored = await storage.read(apiBaseUrlStorageKey);
-      if (stored == null || stored.trim().isEmpty) return;
-      final parsed = Uri.tryParse(stored.trim());
-      if (parsed == null ||
-          !parsed.hasScheme ||
-          (parsed.scheme != 'http' && parsed.scheme != 'https') ||
-          parsed.host.isEmpty) {
-        return;
+      if (stored != null && stored.trim().isNotEmpty) {
+        final parsed = Uri.tryParse(stored.trim());
+        if (parsed != null &&
+            parsed.hasScheme &&
+            (parsed.scheme == 'http' || parsed.scheme == 'https') &&
+            parsed.host.isEmpty == false) {
+          _configuredApiBaseUrl = stored.trim();
+          if (_httpApi != null) {
+            _httpApi.baseUri = parsed;
+          }
+          changed = true;
+        }
       }
-      _configuredApiBaseUrl = stored.trim();
-      if (_httpApi != null) {
-        _httpApi.baseUri = parsed;
+      final storedAdmin = await storage.read(adminApiBaseUrlStorageKey);
+      if (storedAdmin != null && storedAdmin.trim().isNotEmpty) {
+        final parsedAdmin = Uri.tryParse(storedAdmin.trim());
+        if (parsedAdmin != null &&
+            parsedAdmin.hasScheme &&
+            (parsedAdmin.scheme == 'http' || parsedAdmin.scheme == 'https') &&
+            parsedAdmin.host.isNotEmpty) {
+          _configuredAdminApiBaseUrl = storedAdmin.trim();
+          if (_adminHttpApi != null) {
+            _adminHttpApi.baseUri = parsedAdmin;
+          }
+          changed = true;
+        }
       }
-      notifyListeners();
+      if (changed) notifyListeners();
     } catch (_) {
       // Ignore storage read errors in headless/test environments.
     }
@@ -170,6 +194,7 @@ class SyncViewModel extends ChangeNotifier {
   int get lastRecoveredCount => _lastRecoveredCount;
   String? get statusMessage => _statusMessage;
   String get configuredApiBaseUrl => _configuredApiBaseUrl;
+  String get configuredAdminApiBaseUrl => _configuredAdminApiBaseUrl;
 
   SimulatedTransportMode get transportMode =>
       _simulatedApi?.mode ?? SimulatedTransportMode.healthyAck;
@@ -268,6 +293,47 @@ class SyncViewModel extends ChangeNotifier {
       } catch (_) {}
     }
     _statusMessage = 'Active API endpoint reset to $kDefaultApiBaseUrl.';
+    notifyListeners();
+  }
+
+  String? updateAdminApiBaseUrl(String url) {
+    final trimmed = url.trim();
+    final parsed = Uri.tryParse(trimmed);
+    if (trimmed.isEmpty ||
+        parsed == null ||
+        !parsed.hasScheme ||
+        (parsed.scheme != 'http' && parsed.scheme != 'https') ||
+        parsed.host.isEmpty) {
+      return 'Enter a valid http:// or https:// Admin API base URL.';
+    }
+    _configuredAdminApiBaseUrl = trimmed;
+    if (_adminHttpApi != null) {
+      _adminHttpApi.baseUri = parsed;
+    }
+    if (_secureStorage != null) {
+      unawaited(
+        _secureStorage
+            .write(adminApiBaseUrlStorageKey, trimmed)
+            .catchError((_) {}),
+      );
+    }
+    _statusMessage = 'Admin API endpoint updated to $trimmed.';
+    notifyListeners();
+    return null;
+  }
+
+  Future<void> resetAdminApiBaseUrlToDefault() async {
+    final parsed = Uri.parse(kDefaultAdminApiBaseUrl);
+    _configuredAdminApiBaseUrl = kDefaultAdminApiBaseUrl;
+    if (_adminHttpApi != null) {
+      _adminHttpApi.baseUri = parsed;
+    }
+    if (_secureStorage != null) {
+      try {
+        await _secureStorage.delete(adminApiBaseUrlStorageKey);
+      } catch (_) {}
+    }
+    _statusMessage = 'Admin API endpoint reset to $kDefaultAdminApiBaseUrl.';
     notifyListeners();
   }
 

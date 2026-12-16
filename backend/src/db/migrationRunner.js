@@ -74,13 +74,15 @@ export async function runPostgresMigrations(
       continue;
     }
 
-    await pgAdapter.execRaw(file.sql);
-    await pgAdapter.execute(
-      `INSERT INTO schema_migrations (version, name, checksum_sha256)
-       VALUES (?, ?, ?)
-       ON CONFLICT (version) DO NOTHING`,
-      [file.version, file.name, file.checksum],
-    );
+    await pgAdapter.transaction(async (tx) => {
+      await tx.execRaw(file.sql);
+      await tx.execute(
+        `INSERT INTO schema_migrations (version, name, checksum_sha256)
+         VALUES (?, ?, ?)
+         ON CONFLICT (version) DO NOTHING`,
+        [file.version, file.name, file.checksum],
+      );
+    });
     newlyApplied.push(file.name);
   }
 

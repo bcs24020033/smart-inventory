@@ -79,7 +79,6 @@ web_admin/dist/
 key.properties
 google-services.json
 
-
-
 # Android Gradle generated build output
 android/build/
+

@@ -15,6 +15,7 @@ import '../../viewmodels/operations_viewmodel.dart';
 import '../../viewmodels/sync_viewmodel.dart';
 import '../../viewmodels/theme_viewmodel.dart';
 import '../../views/components/glass_ui_kit.dart';
+import '../admin/mobile_admin_console_view.dart';
 import '../auth/login_view.dart';
 import '../dashboard/dashboard_view.dart';
 import '../inventory/inventory_view.dart';
@@ -101,6 +102,13 @@ class _AppShellViewState extends State<AppShellView> {
     if (ws == null) {
       _syncWorkspaceBindings(null);
       return const WorkspaceSelectorView();
+    }
+
+    // Architecture A: Dedicated Admin Login (port 4001 / smart-inventory-admin)
+    // renders the isolated, role-gated Mobile Administrator Console.
+    if (authVm.isAdminSession) {
+      _syncWorkspaceBindings(null);
+      return const MobileAdminConsoleView();
     }
 
     _syncWorkspaceBindings(ws.id);

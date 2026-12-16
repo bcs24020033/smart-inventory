@@ -44,10 +44,14 @@ export function loadDotEnvFile(envFilePath = path.join(backendRoot, '.env')) {
 }
 
 export function loadEnv(overrides = {}) {
+  const isNodeTestRunner =
+    process.execArgv.includes('--test') ||
+    process.env.NODE_TEST_CONTEXT !== undefined ||
+    (overrides.nodeEnv ?? process.env.NODE_ENV) === 'test';
   const shouldLoadDotEnv =
     overrides.loadDotEnv !== undefined
       ? Boolean(overrides.loadDotEnv)
-      : (overrides.nodeEnv ?? process.env.NODE_ENV) !== 'test';
+      : !isNodeTestRunner && overrides.dbPath === undefined && overrides.dbAdapter === undefined;
   if (shouldLoadDotEnv) {
     loadDotEnvFile(overrides.envFilePath);
   }
@@ -69,13 +73,12 @@ export function loadEnv(overrides = {}) {
   const host = overrides.host ?? process.env.HOST ?? '0.0.0.0';
   const databaseUrl =
     overrides.databaseUrl ??
-    process.env.DATABASE_URL ??
-    process.env.SUPABASE_DB_URL ??
-    '';
+    (overrides.dbPath !== undefined ? '' : process.env.DATABASE_URL ?? process.env.SUPABASE_DB_URL ?? '');
   const dbAdapter = overrides.dbAdapter ?? null;
   const dbDriver = String(
     overrides.dbDriver ??
       dbAdapter?.dialect ??
+      (overrides.dbPath !== undefined ? 'sqlite' : undefined) ??
       process.env.DB_DRIVER ??
       (databaseUrl ? 'postgres' : 'sqlite'),
   ).toLowerCase();

@@ -46,6 +46,8 @@ class MainActivity : FlutterActivity() {
     private var pendingCameraResult: MethodChannel.Result? = null
     private var pendingGalleryResult: MethodChannel.Result? = null
     private var pendingLocationResult: MethodChannel.Result? = null
+    private var pendingNotifTitle: String? = null
+    private var pendingNotifBody: String? = null
     private val mainHandler = Handler(Looper.getMainLooper())
     private var activeNetworkCallback: ConnectivityManager.NetworkCallback? = null
     private var activeEventSink: EventChannel.EventSink? = null
@@ -161,6 +163,10 @@ class MainActivity : FlutterActivity() {
         ) == PackageManager.PERMISSION_GRANTED
 
         if (!fineGranted && !coarseGranted) {
+            if (pendingLocationResult != null) {
+                result.success(null)
+                return
+            }
             pendingLocationResult = result
             ActivityCompat.requestPermissions(
                 this,
@@ -272,6 +278,8 @@ class MainActivity : FlutterActivity() {
                 Manifest.permission.POST_NOTIFICATIONS
             ) == PackageManager.PERMISSION_GRANTED
             if (!granted) {
+                pendingNotifTitle = title
+                pendingNotifBody = body
                 ActivityCompat.requestPermissions(
                     this,
                     arrayOf(Manifest.permission.POST_NOTIFICATIONS),
@@ -280,6 +288,11 @@ class MainActivity : FlutterActivity() {
                 return false
             }
         }
+        postAndroidNotification(title, body)
+        return true
+    }
+
+    private fun postAndroidNotification(title: String, body: String) {
         val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         val notification = NotificationCompat.Builder(this, NOTIF_CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_dialog_info)
@@ -290,10 +303,13 @@ class MainActivity : FlutterActivity() {
             .setAutoCancel(true)
             .build()
         manager.notify((System.currentTimeMillis() % Int.MAX_VALUE).toInt(), notification)
-        return true
     }
 
     private fun handleCameraCapture(result: MethodChannel.Result) {
+        if (pendingCameraResult != null) {
+            result.success(null)
+            return
+        }
         val granted = ContextCompat.checkSelfPermission(
             this,
             Manifest.permission.CAMERA
@@ -319,6 +335,10 @@ class MainActivity : FlutterActivity() {
 
     @Suppress("DEPRECATION")
     private fun handleGalleryPick(result: MethodChannel.Result) {
+        if (pendingGalleryResult != null) {
+            result.success(null)
+            return
+        }
         val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             Intent(MediaStore.ACTION_PICK_IMAGES).apply {
                 type = "image/*"
@@ -432,6 +452,15 @@ class MainActivity : FlutterActivity() {
                     } else {
                         cb.success(null)
                     }
+                }
+            }
+            REQ_NOTIF -> {
+                val title = pendingNotifTitle
+                val body = pendingNotifBody
+                pendingNotifTitle = null
+                pendingNotifBody = null
+                if (title != null && body != null && grantResults.any { it == PackageManager.PERMISSION_GRANTED }) {
+                    postAndroidNotification(title, body)
                 }
             }
         }

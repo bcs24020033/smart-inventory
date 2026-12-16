@@ -74,6 +74,14 @@ class AuthWorkspaceViewModel extends ChangeNotifier {
 
   bool get isGuest => _session?.isGuest ?? false;
 
+  /// True ONLY when authenticated via the Independent Admin Backend (port 4001)
+  /// with an isolated `smart-inventory-admin` JWT audience and non-guest role.
+  bool get isAdminSession => _session?.isAdminRealm ?? false;
+
+  AuthRealm get authRealm => _session?.realm ?? AuthRealm.user;
+
+  String get authAudience => _session?.audience ?? AuthRealm.user.audience;
+
   bool get isWorkspaceReadOnly =>
       isGuest || (_activeWorkspace?.operationalState.isReadOnly ?? false);
 
@@ -243,6 +251,45 @@ class AuthWorkspaceViewModel extends ChangeNotifier {
     }
   }
 
+  /// Authenticates an administrator (`OWNER`, `ADMIN`, or `MANAGER`) exclusively
+  /// against the Independent Admin Backend (port 4001, `smart-inventory-admin`).
+  Future<bool> signInAsAdmin({
+    required String email,
+    required String password,
+  }) async {
+    _isLoading = true;
+    _errorMessage = null;
+    notifyListeners();
+    try {
+      final authImpl = _authService;
+      if (authImpl is! AuthServiceImpl) {
+        throw StateError('Admin Login requires AuthServiceImpl.');
+      }
+      _session = await authImpl.signInAsAdmin(
+        identifier: email,
+        secret: password,
+      );
+      await _syncUserWorkspacesFromAuthImpl(authImpl);
+      _activeWorkspace = null;
+      _simulatedRoleOverride = null;
+      await _hydrateState();
+      // Filter available workspaces in Admin mode to admin-eligible roles only.
+      if (_availableWorkspaces.length == 1) {
+        await selectWorkspace(_availableWorkspaces.first.id);
+      } else {
+        notifyListeners();
+      }
+      return true;
+    } catch (e) {
+      _errorMessage = formatUserError(e);
+      notifyListeners();
+      return false;
+    } finally {
+      _isLoading = false;
+      notifyListeners();
+    }
+  }
+
   Future<bool> register({
     required String fullName,
     required String email,
@@ -356,7 +403,9 @@ class AuthWorkspaceViewModel extends ChangeNotifier {
 
   Future<void> selectWorkspace(String workspaceId) async {
     _session = await _authService.switchActiveWorkspace(workspaceId);
-    if (_syncEngine != null) {
+    // In Admin realm (port 4001), AdminPortalViewModel fetches live data from
+    // Independent Admin Backend; User Backend /sync/pull is excluded on port 4001.
+    if (_syncEngine != null && !isAdminSession) {
       try {
         await _syncEngine.pullWorkspaceFromServer(workspaceId);
       } catch (e) {
