@@ -1,8 +1,7 @@
 /// Concrete Authentication & Session Persistence Service.
-/// Remediates AUD-CRIT-03 & AUD-MED-06: authenticates against live backend
-/// `/api/v1/auth/login`, `/refresh`, `/logout` when [httpApi] is provided,
-/// logs secure-storage failures via [debugPrint], and keeps explicit offline
-/// test fallback cleanly separated for isolated widget tests.
+/// Supports Login (`/auth/login`), Registration (`/auth/register`),
+/// Isolated Guest Demo Access (`/auth/guest`), Password Change (`/auth/change-password`),
+/// Token Refresh (`/auth/refresh`), and Logout (`/auth/logout`).
 library;
 
 import 'dart:convert';
@@ -33,6 +32,8 @@ class InMemorySecureStorageService implements ISecureStorageService {
 
 class AuthServiceImpl implements IAuthService {
   static const String _sessionStorageKey = 'smart_inventory_auth_session_v1';
+  static const String guestDemoWorkspaceId = 'ws_guest_demo';
+  static const String guestDemoUserId = 'usr_guest_demo';
 
   final ISecureStorageService _secureStorage;
   final HttpRestApiService? _httpApi;
@@ -96,6 +97,7 @@ class AuthServiceImpl implements IAuthService {
         refreshToken: decoded['refreshToken'] as String?,
         activeWorkspaceId: decoded['activeWorkspaceId'] as String?,
         expiresAt: DateTime.parse(decoded['expiresAt'] as String),
+        isGuest: decoded['isGuest'] == true,
       );
       if (session.isExpired(DateTime.now().toUtc())) {
         await signOut();
@@ -134,29 +136,7 @@ class AuthServiceImpl implements IAuthService {
           path: '/auth/login',
           body: {'email': trimmedId, 'password': secret},
         );
-        final userMap = json['user'] is Map
-            ? Map<String, dynamic>.from(json['user'] as Map)
-            : const <String, dynamic>{};
-        _lastDisplayName = userMap['displayName'] as String?;
-        _lastEmail = userMap['email'] as String?;
-        _lastServerWorkspaces = json['workspaces'] is List
-            ? (json['workspaces'] as List)
-                  .whereType<Map>()
-                  .map((m) => Map<String, dynamic>.from(m))
-                  .toList()
-            : const [];
-        final expiresAtStr = json['expiresAt'] as String?;
-        final session = AuthSession(
-          userId: (userMap['id'] as String?) ?? _defaultUserId,
-          accessToken: json['accessToken'] as String,
-          refreshToken: json['refreshToken'] as String?,
-          activeWorkspaceId: null,
-          expiresAt: expiresAtStr != null
-              ? DateTime.parse(expiresAtStr)
-              : DateTime.now().toUtc().add(const Duration(hours: 1)),
-        );
-        await _persistSession(session);
-        return session;
+        return await _hydrateAndPersistAuthResponse(json, isGuestDefault: false);
       } on NetworkApiException {
         if (!_allowLocalFallback) rethrow;
         debugPrint(
@@ -180,6 +160,220 @@ class AuthServiceImpl implements IAuthService {
       refreshToken: 'si_ref_${now.millisecondsSinceEpoch}',
       activeWorkspaceId: null,
       expiresAt: now.add(const Duration(hours: 12)),
+      isGuest: false,
+    );
+    await _persistSession(session);
+    return session;
+  }
+
+  /// Registers a brand new Smart Inventory user and provisions their personal workspace.
+  Future<AuthSession> register({
+    required String fullName,
+    required String email,
+    required String password,
+    required String confirmPassword,
+  }) async {
+    final trimmedName = fullName.trim();
+    final trimmedEmail = email.trim().toLowerCase();
+    if (trimmedName.length < 2) {
+      throw const ValidationApiException(
+        message: 'Full name must be at least 2 characters.',
+        code: 'INVALID_NAME',
+      );
+    }
+    if (trimmedEmail.isEmpty || !trimmedEmail.contains('@')) {
+      throw const ValidationApiException(
+        message: 'Please enter a valid email address.',
+        code: 'INVALID_EMAIL',
+      );
+    }
+    if (password.length < 8) {
+      throw const ValidationApiException(
+        message: 'Password must be at least 8 characters long.',
+        code: 'WEAK_PASSWORD',
+      );
+    }
+    if (password != confirmPassword) {
+      throw const ValidationApiException(
+        message: 'Password and Confirm Password must match.',
+        code: 'PASSWORD_MISMATCH',
+      );
+    }
+
+    if (_httpApi != null) {
+      final json = await _httpApi.postJson(
+        path: '/auth/register',
+        body: {
+          'fullName': trimmedName,
+          'email': trimmedEmail,
+          'password': password,
+          'confirmPassword': confirmPassword,
+        },
+      );
+      return await _hydrateAndPersistAuthResponse(json, isGuestDefault: false);
+    }
+
+    if (!_allowLocalFallback) {
+      throw const AuthorizationApiException(
+        statusCode: 401,
+        code: 'LIVE_AUTH_REQUIRED',
+        message: 'Live backend connection is required to create an account.',
+      );
+    }
+
+    final now = DateTime.now().toUtc();
+    final wsId = 'ws_reg_${now.millisecondsSinceEpoch}';
+    final userId = 'usr_reg_${now.millisecondsSinceEpoch}';
+    _lastDisplayName = trimmedName;
+    _lastEmail = trimmedEmail;
+    _lastServerWorkspaces = [
+      {
+        'id': wsId,
+        'name': "$trimmedName's Workspace",
+        'description': 'Personal Smart Inventory workspace',
+        'status': 'ACTIVE',
+        'role': 'OWNER',
+      },
+    ];
+    final session = AuthSession(
+      userId: userId,
+      accessToken: 'si_reg_${now.millisecondsSinceEpoch}',
+      refreshToken: 'si_reg_ref_${now.millisecondsSinceEpoch}',
+      activeWorkspaceId: wsId,
+      expiresAt: now.add(const Duration(hours: 12)),
+      isGuest: false,
+    );
+    await _persistSession(session);
+    return session;
+  }
+
+  /// Enters isolated read-only Guest Demo Mode via `/api/v1/auth/guest`.
+  Future<AuthSession> continueAsGuest() async {
+    if (_httpApi != null) {
+      final json = await _httpApi.postJson(
+        path: '/auth/guest',
+        body: const <String, Object?>{},
+      );
+      return await _hydrateAndPersistAuthResponse(
+        json,
+        isGuestDefault: true,
+        defaultWorkspaceId: guestDemoWorkspaceId,
+      );
+    }
+
+    if (!_allowLocalFallback) {
+      throw const AuthorizationApiException(
+        statusCode: 401,
+        code: 'LIVE_AUTH_REQUIRED',
+        message: 'Live backend connection is required for Guest Demo Mode.',
+      );
+    }
+
+    final now = DateTime.now().toUtc();
+    _lastDisplayName = 'Guest Explorer';
+    _lastEmail = 'guest@demo.smartinventory.app';
+    _lastServerWorkspaces = [
+      {
+        'id': guestDemoWorkspaceId,
+        'name': 'Demo Logistics Sandbox',
+        'description': 'Isolated read-only public demo workspace',
+        'status': 'ACTIVE',
+        'role': 'STAFF',
+      },
+    ];
+    final session = AuthSession(
+      userId: guestDemoUserId,
+      accessToken: 'si_guest_${now.millisecondsSinceEpoch}',
+      refreshToken: 'si_guest_ref_${now.millisecondsSinceEpoch}',
+      activeWorkspaceId: guestDemoWorkspaceId,
+      expiresAt: now.add(const Duration(hours: 1)),
+      isGuest: true,
+    );
+    await _persistSession(session);
+    return session;
+  }
+
+  /// Rotates the authenticated non-guest user's password via `/api/v1/auth/change-password`.
+  Future<AuthSession> changePassword({
+    required String currentPassword,
+    required String newPassword,
+  }) async {
+    final current = await getCurrentSession();
+    if (current == null) {
+      throw const AuthorizationApiException(
+        statusCode: 401,
+        code: 'UNAUTHENTICATED',
+        message: 'Sign in required before changing password.',
+      );
+    }
+    if (current.isGuest) {
+      throw const AuthorizationApiException(
+        statusCode: 403,
+        code: 'GUEST_READ_ONLY',
+        message: 'Guest Demo Mode is read-only.',
+      );
+    }
+    if (newPassword.length < 8) {
+      throw const ValidationApiException(
+        message: 'New password must be at least 8 characters long.',
+        code: 'WEAK_PASSWORD',
+      );
+    }
+
+    if (_httpApi != null) {
+      final json = await _httpApi.postJson(
+        path: '/auth/change-password',
+        body: {
+          'currentPassword': currentPassword,
+          'newPassword': newPassword,
+        },
+        requireAuth: true,
+      );
+      final expiresAtStr = json['expiresAt'] as String?;
+      final updated = AuthSession(
+        userId: current.userId,
+        accessToken: json['accessToken'] as String,
+        refreshToken: (json['refreshToken'] as String?) ?? current.refreshToken,
+        activeWorkspaceId: current.activeWorkspaceId,
+        expiresAt: expiresAtStr != null
+            ? DateTime.parse(expiresAtStr)
+            : DateTime.now().toUtc().add(const Duration(hours: 1)),
+        isGuest: false,
+      );
+      await _persistSession(updated);
+      return updated;
+    }
+
+    return current;
+  }
+
+  Future<AuthSession> _hydrateAndPersistAuthResponse(
+    Map<String, Object?> json, {
+    required bool isGuestDefault,
+    String? defaultWorkspaceId,
+  }) async {
+    final userMap = json['user'] is Map
+        ? Map<String, dynamic>.from(json['user'] as Map)
+        : const <String, dynamic>{};
+    _lastDisplayName = userMap['displayName'] as String?;
+    _lastEmail = userMap['email'] as String?;
+    _lastServerWorkspaces = json['workspaces'] is List
+        ? (json['workspaces'] as List)
+              .whereType<Map>()
+              .map((m) => Map<String, dynamic>.from(m))
+              .toList()
+        : const [];
+    final isGuest = userMap['isGuest'] == true || isGuestDefault;
+    final expiresAtStr = json['expiresAt'] as String?;
+    final session = AuthSession(
+      userId: (userMap['id'] as String?) ?? _defaultUserId,
+      accessToken: json['accessToken'] as String,
+      refreshToken: json['refreshToken'] as String?,
+      activeWorkspaceId: defaultWorkspaceId,
+      expiresAt: expiresAtStr != null
+          ? DateTime.parse(expiresAtStr)
+          : DateTime.now().toUtc().add(const Duration(hours: 1)),
+      isGuest: isGuest,
     );
     await _persistSession(session);
     return session;
@@ -210,6 +404,7 @@ class AuthServiceImpl implements IAuthService {
         expiresAt: expiresAtStr != null
             ? DateTime.parse(expiresAtStr)
             : DateTime.now().toUtc().add(const Duration(hours: 1)),
+        isGuest: current.isGuest,
       );
       await _persistSession(refreshed);
       return refreshed;
@@ -222,6 +417,7 @@ class AuthServiceImpl implements IAuthService {
       refreshToken: current.refreshToken,
       activeWorkspaceId: current.activeWorkspaceId,
       expiresAt: now.add(const Duration(hours: 12)),
+      isGuest: current.isGuest,
     );
     await _persistSession(refreshed);
     return refreshed;
@@ -243,6 +439,7 @@ class AuthServiceImpl implements IAuthService {
       refreshToken: current.refreshToken,
       activeWorkspaceId: workspaceId,
       expiresAt: current.expiresAt,
+      isGuest: current.isGuest,
     );
     await _persistSession(updated);
     return updated;
@@ -277,6 +474,7 @@ class AuthServiceImpl implements IAuthService {
       'refreshToken': session.refreshToken,
       'activeWorkspaceId': session.activeWorkspaceId,
       'expiresAt': session.expiresAt.toIso8601String(),
+      'isGuest': session.isGuest,
     });
     try {
       await _secureStorage.write(_sessionStorageKey, payload);

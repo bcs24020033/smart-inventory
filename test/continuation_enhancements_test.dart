@@ -155,6 +155,8 @@ void main() {
 
         // Open Configure Server URL bottom sheet from LoginView
         expect(find.text('Configure Server URL'), findsOneWidget);
+        await tester.ensureVisible(find.text('Configure Server URL'));
+        await tester.pumpAndSettle();
         await tester.tap(find.text('Configure Server URL'));
         await tester.pumpAndSettle();
 

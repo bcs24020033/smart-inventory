@@ -72,13 +72,23 @@ class AuthWorkspaceViewModel extends ChangeNotifier {
   bool get isRoleSimulated =>
       _allowQaRoleSimulation && _simulatedRoleOverride != null;
 
+  bool get isGuest => _session?.isGuest ?? false;
+
   bool get isWorkspaceReadOnly =>
-      _activeWorkspace?.operationalState.isReadOnly ?? false;
+      isGuest || (_activeWorkspace?.operationalState.isReadOnly ?? false);
 
   RbacDecision checkPermission(ConfirmedPermission permission) {
     final ws = _activeWorkspace;
     if (ws == null) {
       return const RbacDecision.deny('No active workspace selected.');
+    }
+    if (isGuest) {
+      if (permission == ConfirmedPermission.operationalRead) {
+        return const RbacDecision.allow();
+      }
+      return const RbacDecision.deny(
+        'Guest Demo Mode is read-only. Create an account or sign in to modify inventory.',
+      );
     }
     return RbacPolicy.evaluate(
       role: effectiveRole,
@@ -230,6 +240,117 @@ class AuthWorkspaceViewModel extends ChangeNotifier {
     } finally {
       _isLoading = false;
       notifyListeners();
+    }
+  }
+
+  Future<bool> register({
+    required String fullName,
+    required String email,
+    required String password,
+    required String confirmPassword,
+  }) async {
+    _isLoading = true;
+    _errorMessage = null;
+    notifyListeners();
+    try {
+      final authImpl = _authService;
+      if (authImpl is! AuthServiceImpl) {
+        throw StateError('Registration requires AuthServiceImpl.');
+      }
+      _session = await authImpl.register(
+        fullName: fullName,
+        email: email,
+        password: password,
+        confirmPassword: confirmPassword,
+      );
+      await _syncUserWorkspacesFromAuthImpl(authImpl);
+      _activeWorkspace = null;
+      _simulatedRoleOverride = null;
+      await _hydrateState();
+      // Auto-enter newly provisioned personal workspace for frictionless onboarding
+      if (_availableWorkspaces.isNotEmpty) {
+        await selectWorkspace(_availableWorkspaces.first.id);
+      } else {
+        notifyListeners();
+      }
+      return true;
+    } catch (e) {
+      _errorMessage = formatUserError(e);
+      notifyListeners();
+      return false;
+    } finally {
+      _isLoading = false;
+      notifyListeners();
+    }
+  }
+
+  Future<bool> continueAsGuest() async {
+    _isLoading = true;
+    _errorMessage = null;
+    notifyListeners();
+    try {
+      final authImpl = _authService;
+      if (authImpl is! AuthServiceImpl) {
+        throw StateError('Guest Demo Mode requires AuthServiceImpl.');
+      }
+      _session = await authImpl.continueAsGuest();
+      await _syncUserWorkspacesFromAuthImpl(authImpl);
+      _activeWorkspace = null;
+      _simulatedRoleOverride = null;
+      await _hydrateState();
+      final demoWsId = _availableWorkspaces.isNotEmpty
+          ? _availableWorkspaces.first.id
+          : AuthServiceImpl.guestDemoWorkspaceId;
+      await selectWorkspace(demoWsId);
+      return true;
+    } catch (e) {
+      _errorMessage = formatUserError(e);
+      notifyListeners();
+      return false;
+    } finally {
+      _isLoading = false;
+      notifyListeners();
+    }
+  }
+
+  Future<String?> changePassword({
+    required String currentPassword,
+    required String newPassword,
+  }) async {
+    final authImpl = _authService;
+    if (authImpl is! AuthServiceImpl) {
+      return 'Password updates are unavailable in this test stub.';
+    }
+    try {
+      _session = await authImpl.changePassword(
+        currentPassword: currentPassword,
+        newPassword: newPassword,
+      );
+      notifyListeners();
+      return null;
+    } catch (e) {
+      return formatUserError(e);
+    }
+  }
+
+  Future<void> _syncUserWorkspacesFromAuthImpl(AuthServiceImpl authImpl) async {
+    final name = authImpl.lastDisplayName;
+    final serverEmail = authImpl.lastEmail;
+    final serverWorkspaces = authImpl.lastServerWorkspaces;
+    if (name != null && serverEmail != null && _session != null) {
+      final identity = UserIdentity(
+        id: _session!.userId,
+        displayName: name,
+        email: serverEmail,
+      );
+      if (serverWorkspaces.isNotEmpty) {
+        await _repository.hydrateServerWorkspaces(
+          user: identity,
+          serverWorkspaces: serverWorkspaces,
+        );
+      } else {
+        await _repository.setCurrentUser(identity);
+      }
     }
   }
 

@@ -20,6 +20,7 @@ import '../../views/components/glass_card.dart';
 import '../../views/components/glass_ui_kit.dart';
 import '../../views/components/status_chip.dart';
 import '../../views/home/foundation_home_view.dart';
+import '../sync/sync_monitor_view.dart';
 
 class WorkspaceAdminView extends StatefulWidget {
   const WorkspaceAdminView({super.key});
@@ -55,7 +56,7 @@ class _WorkspaceAdminViewState extends State<WorkspaceAdminView> {
             title: 'Workspace & Governance',
             subtitle: '${ws.name} (${ws.code})',
             trailing: GlassButton(
-              label: 'Sign Out',
+              label: authVm.isGuest ? 'Exit Guest' : 'Sign Out',
               icon: Icons.logout_rounded,
               isPrimary: false,
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
@@ -136,12 +137,86 @@ class _WorkspaceOverviewTab extends StatelessWidget {
   Widget build(BuildContext context) {
     final isArchived =
         ws.operationalState == WorkspaceOperationalState.archived;
-    final canArchiveOrRestore = authVm.effectiveRole.isOwner;
+    final canArchiveOrRestore = !authVm.isGuest && authVm.effectiveRole.isOwner;
     final deviceFeatures = context.read<DeviceFeaturesService>();
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        GlassCard(
+          padding: AppSpacing.paddingMd,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      'Account & Security Settings',
+                      style: Theme.of(context).textTheme.titleMedium,
+                    ),
+                  ),
+                  StatusChip(
+                    label: authVm.isGuest
+                        ? 'GUEST (READ-ONLY)'
+                        : authVm.effectiveRole.name.toUpperCase(),
+                    type: authVm.isGuest
+                        ? StatusChipType.warning
+                        : StatusChipType.info,
+                  ),
+                ],
+              ),
+              const SizedBox(height: AppSpacing.xs),
+              Text(
+                '${authVm.currentUser.displayName} • ${authVm.currentUser.email}\n'
+                'API Endpoint: ${syncVm.configuredApiBaseUrl}',
+                style: Theme.of(context).textTheme.labelSmall,
+              ),
+              const SizedBox(height: AppSpacing.sm),
+              Wrap(
+                spacing: AppSpacing.xs,
+                runSpacing: AppSpacing.xs,
+                children: [
+                  if (!authVm.isGuest)
+                    GlassButton(
+                      label: 'Change Password',
+                      icon: Icons.password_outlined,
+                      isPrimary: false,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 8,
+                      ),
+                      onPressed: () => showGlassBottomSheet<void>(
+                        context: context,
+                        builder: (_) => _ChangePasswordSheet(authVm: authVm),
+                      ),
+                    ),
+                  GlassButton(
+                    label: 'Server URL',
+                    icon: Icons.dns_outlined,
+                    isPrimary: false,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 8,
+                    ),
+                    onPressed: () => showApiUrlConfigSheet(context, syncVm),
+                  ),
+                  if (authVm.isGuest)
+                    GlassButton(
+                      label: 'Create Account / Sign In',
+                      icon: Icons.login_rounded,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 8,
+                      ),
+                      onPressed: authVm.signOut,
+                    ),
+                ],
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: AppSpacing.md),
         GlassCard(
           padding: AppSpacing.paddingMd,
           child: Column(
@@ -986,6 +1061,132 @@ class _AuditAndNotificationsTab extends StatelessWidget {
             ),
           ),
       ],
+    );
+  }
+}
+
+class _ChangePasswordSheet extends StatefulWidget {
+  final AuthWorkspaceViewModel authVm;
+
+  const _ChangePasswordSheet({required this.authVm});
+
+  @override
+  State<_ChangePasswordSheet> createState() => _ChangePasswordSheetState();
+}
+
+class _ChangePasswordSheetState extends State<_ChangePasswordSheet> {
+  final _currentCtrl = TextEditingController();
+  final _newCtrl = TextEditingController();
+  final _confirmCtrl = TextEditingController();
+  String? _errorText;
+  bool _submitting = false;
+
+  @override
+  void dispose() {
+    _currentCtrl.dispose();
+    _newCtrl.dispose();
+    _confirmCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _submit() async {
+    final currentPassword = _currentCtrl.text;
+    final newPassword = _newCtrl.text;
+    final confirmPassword = _confirmCtrl.text;
+
+    if (currentPassword.isEmpty) {
+      setState(() => _errorText = 'Please enter your current password.');
+      return;
+    }
+    if (newPassword.length < 8) {
+      setState(
+        () => _errorText = 'New password must be at least 8 characters.',
+      );
+      return;
+    }
+    if (newPassword != confirmPassword) {
+      setState(() => _errorText = 'New passwords do not match.');
+      return;
+    }
+
+    setState(() {
+      _submitting = true;
+      _errorText = null;
+    });
+
+    final err = await widget.authVm.changePassword(
+      currentPassword: currentPassword,
+      newPassword: newPassword,
+    );
+
+    if (!mounted) return;
+    if (err != null) {
+      setState(() {
+        _submitting = false;
+        _errorText = err;
+      });
+      return;
+    }
+
+    Navigator.of(context).pop();
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text('Password updated successfully.'),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return SingleChildScrollView(
+      padding: AppSpacing.paddingMd,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            'Change Account Password',
+            style: Theme.of(context).textTheme.titleLarge,
+          ),
+          const SizedBox(height: AppSpacing.xs),
+          Text(
+            'Use at least 8 characters. Active refresh tokens on other sessions are revoked.',
+            style: Theme.of(context).textTheme.labelSmall,
+          ),
+          const SizedBox(height: AppSpacing.md),
+          if (_errorText != null) ...[
+            GlassErrorBanner(message: _errorText!),
+            const SizedBox(height: AppSpacing.sm),
+          ],
+          GlassTextField(
+            controller: _currentCtrl,
+            label: 'Current Password',
+            prefixIcon: Icons.lock_outline,
+            obscureText: true,
+          ),
+          const SizedBox(height: AppSpacing.sm),
+          GlassTextField(
+            controller: _newCtrl,
+            label: 'New Password (min 8 chars)',
+            prefixIcon: Icons.vpn_key_outlined,
+            obscureText: true,
+          ),
+          const SizedBox(height: AppSpacing.sm),
+          GlassTextField(
+            controller: _confirmCtrl,
+            label: 'Confirm New Password',
+            prefixIcon: Icons.verified_user_outlined,
+            obscureText: true,
+          ),
+          const SizedBox(height: AppSpacing.md),
+          GlassButton(
+            label: _submitting ? 'Updating...' : 'Update Password',
+            icon: Icons.check_rounded,
+            isLoading: _submitting,
+            onPressed: _submitting ? null : _submit,
+          ),
+        ],
+      ),
     );
   }
 }

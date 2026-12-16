@@ -120,6 +120,26 @@ class _AppShellViewState extends State<AppShellView> {
     final brightness = Theme.of(context).brightness;
     final width = MediaQuery.sizeOf(context).width;
     final useRail = width >= 720;
+    final isGuest = authVm.isGuest;
+
+    final activePage = Column(
+      children: [
+        if (isGuest)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+            child: GlassErrorBanner(
+              isWarning: true,
+              message:
+                  'Guest Demo Mode (Read-Only): Exploring isolated sample inventory.',
+              onRetry: authVm.signOut,
+              retryLabel: 'Sign In',
+            ),
+          ),
+        Expanded(
+          child: IndexedStack(index: _selectedIndex, children: pages),
+        ),
+      ],
+    );
 
     return GlassScaffold(
       appBar: AppBar(
@@ -128,17 +148,26 @@ class _AppShellViewState extends State<AppShellView> {
           children: [
             Text(ws.name, overflow: TextOverflow.ellipsis),
             Text(
-              '${ws.code} • ${authVm.effectiveRole.name.toUpperCase()}',
+              isGuest
+                  ? '${ws.code} • GUEST (READ-ONLY)'
+                  : '${ws.code} • ${authVm.effectiveRole.name.toUpperCase()}',
               style: Theme.of(context).textTheme.labelSmall,
             ),
           ],
         ),
         actions: [
-          IconButton(
-            tooltip: 'Switch Workspace',
-            icon: const Icon(Icons.apartment_rounded),
-            onPressed: authVm.clearActiveWorkspace,
-          ),
+          if (isGuest)
+            TextButton.icon(
+              onPressed: authVm.signOut,
+              icon: const Icon(Icons.login_rounded, size: 16),
+              label: const Text('Sign In'),
+            )
+          else
+            IconButton(
+              tooltip: 'Switch Workspace',
+              icon: const Icon(Icons.apartment_rounded),
+              onPressed: authVm.clearActiveWorkspace,
+            ),
           IconButton(
             tooltip: 'Toggle Light / Dark Mode',
             icon: Icon(
@@ -185,12 +214,10 @@ class _AppShellViewState extends State<AppShellView> {
                         .toList(),
                   ),
                 ),
-                Expanded(
-                  child: IndexedStack(index: _selectedIndex, children: pages),
-                ),
+                Expanded(child: activePage),
               ],
             )
-          : IndexedStack(index: _selectedIndex, children: pages),
+          : activePage,
       bottomNavigationBar: useRail
           ? null
           : GlassBottomNavBar(

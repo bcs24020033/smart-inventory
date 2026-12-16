@@ -14,6 +14,7 @@ class AuthSession {
   final String? refreshToken;
   final String? activeWorkspaceId;
   final DateTime expiresAt;
+  final bool isGuest;
 
   const AuthSession({
     required this.userId,
@@ -21,6 +22,7 @@ class AuthSession {
     required this.expiresAt,
     this.refreshToken,
     this.activeWorkspaceId,
+    this.isGuest = false,
   });
 
   bool isExpired(DateTime now) => !now.isBefore(expiresAt);

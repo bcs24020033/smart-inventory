@@ -274,6 +274,7 @@ class GlassErrorBanner extends StatelessWidget {
   final bool isWarning;
   final VoidCallback? onDismiss;
   final VoidCallback? onRetry;
+  final String retryLabel;
 
   const GlassErrorBanner({
     super.key,
@@ -281,6 +282,7 @@ class GlassErrorBanner extends StatelessWidget {
     this.isWarning = false,
     this.onDismiss,
     this.onRetry,
+    this.retryLabel = 'Retry',
   });
 
   @override
@@ -319,7 +321,7 @@ class GlassErrorBanner extends StatelessWidget {
           if (onRetry != null)
             TextButton(
               onPressed: onRetry,
-              child: Text('Retry', style: TextStyle(color: fg)),
+              child: Text(retryLabel, style: TextStyle(color: fg)),
             ),
           if (onDismiss != null)
             IconButton(
