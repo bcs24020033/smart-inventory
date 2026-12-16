@@ -1,0 +1,18 @@
+# Smart Inventory — Technical Research
+## 11. End-to-End Autonomous Implementation Roadmap
+
+- **Date:** `2026-12-12`
+
+---
+
+## Sequenced Execution Phases
+
+| Phase | Deliverables & Verification Gate |
+| :--- | :--- |
+| **Phase 3: AGP `9.1.0 -> 9.1.1` Build Fix** | Update `android/settings.gradle.kts:20` to `9.1.1`; execute normal `flutter build apk --debug --no-pub --no-version-check` (ZERO bypass flags) and verify `exitCode = 0` + valid APK. |
+| **Phase 4: Flutter Core Remediation (`AUD-CRIT-02..04`, `AUD-HIGH-02..09`, `AUD-MED-01..08`, `AUD-LOW-01..02`)** | Pure-Dart RFC 6234 SHA-256; async `IInventoryRepository`; `LocalFileInventoryRepository` (preserving `database_service.dart` SHA-256!); fix all `5` domain bugs (`reservedQuantityScaled`, `postReversal`, `receiveTransfer`, `isMembershipActive`/RBAC/workspace isolation, `DELETED -> ACTIVE`); fix `OfflineSyncEngine` (`payloadJson`, enforced backoff, `401` refresh, reconnect auto-sync) & `HttpRestApiService` (`/v1/` URI bug, real auth & pull sync); gate QA tools behind `kDebugMode && enableQaTools`; fix all `21` leaked `TextEditingController`s; add destructive confirmations, `Semantics`, and missing workflows (Product/Category edit & archive, Warehouse/Location CRUD, Physical `UnitConversion`, `D06` Reservations, Custom Roles, Reports). |
+| **Phase 5–6: Backend REST API & Central DB (`backend/`)** | Node.js 26 + Fastify 5 + `node:sqlite` (WAL + FK + partial unique indexes + triggers + `scrypt` + JWT/refresh tokens + RBAC + Custom Roles + all Inventory, Transfer, Reversal, Reservation, Batch, Audit, Notification, Upload, Report, and `D24`/`D26`/`D27` Idempotent Sync APIs) + comprehensive `node:test` + `fastify.inject()` integration & security test suite. |
+| **Phase 7: Liquid Glass React Web Admin (`web_admin/`)** | React 19 + Vite + TypeScript SPA with Light & Dark Liquid Glass design tokens (`GlassCard`, `GlassButton`, `GlassInput`, `GlassDialog`, `GlassSidebar`, `GlassTable`, `GlassPanel`, `GlassNotificationPanel`, SVG charts), connected live to `/api/v1` across Login, Workspace Switcher, Dashboard, Products/Categories/Units/Packaging, Warehouses/Locations, Inventory & Batches/Quarantine, Stock Ops/Disposals/Reversals/Reservations, Transfers, Team/Custom Roles, Audit Logs, Notifications, Reports, and Settings + Vitest tests + `npm run build`. |
+| **Phase 8: Flutter Live Backend & Device Features Integration** | Wire Flutter `HttpAuthService`, `HttpRestApiService`, and server pull/push sync to the live backend (`--dart-define=API_BASE_URL=...` + `10.0.2.2:4000` Android emulator default with offline fallback); implement native Android `MethodChannel` (`MainActivity.kt`) + `AndroidManifest.xml` permissions for GPS location, Camera/Photo upload, Connectivity, and Local Notifications. |
+| **Phase 9: Security, Integration, Visual & Build QA** | Run full Flutter `dart analyze` + expanded unit/widget/regression tests, normal `flutter build apk --debug`, Backend API/security tests, React build & tests, **live cross-platform integration verification** (Backend running -> React & Flutter HTTP integration sharing real central DB -> offline queue & reconnect sync), and live visual verification in Light & Dark Mode. |
+| **Phase 10: Deployment Prep, Execution Docs, Demo Guide & Final Audit** | Prepare `Dockerfile`, `render.yaml`, `.env.example`, Cloudflare Pages config; populate all `10` files in `docs/project_execution/`; write Technical Presentation & Demonstration Guide (`demo` dataset + 4 role accounts); verify `database_service.dart` SHA-256 intact; publish `FINAL_PROJECT_COMPLETION_REPORT.md`. |

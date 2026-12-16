@@ -1,0 +1,17 @@
+{
+  "name": "smart-inventory-backend",
+  "version": "1.0.0",
+  "description": "Smart Inventory Multi-Workspace Offline-First REST API & Central SQLite Database",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "start": "node src/server.js",
+    "dev": "node --watch src/server.js",
+    "test": "node --test test/*.test.js"
+  },
+  "dependencies": {
+    "@fastify/cors": "^11.0.0",
+    "@fastify/multipart": "^9.0.0",
+    "fastify": "^5.2.0"
+  }
+}

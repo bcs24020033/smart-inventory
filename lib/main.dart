@@ -1,0 +1,192 @@
+import 'dart:io';
+
+import 'package:flutter/material.dart';
+import 'package:path_provider/path_provider.dart';
+import 'package:provider/provider.dart';
+import 'package:provider/single_child_widget.dart';
+
+import 'core/theme/app_theme.dart';
+import 'data/repositories/in_memory_inventory_repository.dart';
+import 'data/repositories/inventory_repository_contract.dart';
+import 'data/repositories/local_file_inventory_repository.dart';
+import 'features/shell/app_shell_view.dart';
+import 'services/auth_service_impl.dart';
+import 'services/device_features_service.dart';
+import 'services/http_rest_api_service.dart';
+import 'services/offline_sync_engine.dart';
+import 'services/secure_storage_service.dart';
+import 'services/service_contracts.dart';
+import 'viewmodels/auth_workspace_viewmodel.dart';
+import 'viewmodels/inventory_viewmodel.dart';
+import 'viewmodels/operations_viewmodel.dart';
+import 'viewmodels/sync_viewmodel.dart';
+import 'viewmodels/theme_viewmodel.dart';
+
+/// Builds the complete Provider dependency graph for Smart Inventory.
+/// §7 Database Approval Gate: Uses [LocalFileInventoryRepository] in production
+/// (or [InMemoryInventoryRepository] in isolated tests) until F2.1 Gate 1/2
+/// sign-off unlocks F2.2 Drift DAOs — keeping `database_service.dart` untouched.
+///
+/// FAUD-CRIT-01: Production (`useLiveHttpTransport: true`) strictly disables
+/// offline auth fallback (`allowLocalFallback: false`) so unreachable backend
+/// NEVER mints synthetic OWNER sessions.
+List<SingleChildWidget> buildSmartInventoryProviders({
+  ISecureStorageService? secureStorage,
+  IInventoryRepository? repository,
+  IAuthService? authService,
+  IRestApiService? apiService,
+  ConnectivityServiceImpl? connectivityService,
+  DeviceFeaturesService? deviceFeaturesService,
+  bool useLiveHttpTransport = false,
+  bool? allowQaRoleSimulation,
+}) {
+  final storage = secureStorage ?? SecureStorageService();
+  final repo = repository ?? InMemoryInventoryRepository();
+  final connectivity = connectivityService ?? ConnectivityServiceImpl();
+  final deviceFeatures = deviceFeaturesService ?? DeviceFeaturesService();
+
+  late final IAuthService auth;
+  HttpRestApiService? httpApi;
+  SimulatedOfflineRestApiService? simulatedApi;
+  late final IRestApiService effectiveApi;
+
+  if (apiService != null) {
+    effectiveApi = apiService;
+    if (apiService is HttpRestApiService) {
+      httpApi = apiService;
+    } else if (apiService is SimulatedOfflineRestApiService) {
+      simulatedApi = apiService;
+    }
+    auth =
+        authService ??
+        AuthServiceImpl(
+          secureStorage: storage,
+          httpApi: httpApi,
+          allowLocalFallback: httpApi == null,
+        );
+  } else if (useLiveHttpTransport) {
+    late AuthServiceImpl liveAuth;
+    httpApi = HttpRestApiService(
+      baseUri: Uri.parse(kDefaultApiBaseUrl),
+      bearerTokenProvider: () async {
+        final session = await liveAuth.getCurrentSession();
+        return session?.accessToken;
+      },
+    );
+    liveAuth = AuthServiceImpl(
+      secureStorage: storage,
+      httpApi: httpApi,
+      allowLocalFallback: false,
+    );
+    auth = authService ?? liveAuth;
+    effectiveApi = httpApi;
+  } else {
+    simulatedApi = SimulatedOfflineRestApiService();
+    effectiveApi = simulatedApi;
+    auth =
+        authService ??
+        AuthServiceImpl(secureStorage: storage, allowLocalFallback: true);
+  }
+
+  final syncEngine = OfflineSyncEngine(
+    repository: repo,
+    apiService: effectiveApi,
+    connectivityService: connectivity,
+    authService: auth,
+    autoSyncOnReconnect: useLiveHttpTransport,
+  );
+
+  return [
+    Provider<ISecureStorageService>.value(value: storage),
+    Provider<IInventoryRepository>.value(value: repo),
+    Provider<IAuthService>.value(value: auth),
+    Provider<IRestApiService>.value(value: effectiveApi),
+    Provider<IConnectivityService>.value(value: connectivity),
+    Provider<ISyncService>.value(value: syncEngine),
+    Provider<DeviceFeaturesService>.value(value: deviceFeatures),
+    ChangeNotifierProvider<ThemeViewModel>(
+      create: (_) => ThemeViewModel(secureStorage: storage),
+    ),
+    ChangeNotifierProvider<AuthWorkspaceViewModel>(
+      create: (_) => AuthWorkspaceViewModel(
+        authService: auth,
+        repository: repo,
+        syncEngine: (useLiveHttpTransport || httpApi != null)
+            ? syncEngine
+            : null,
+        allowQaRoleSimulation: allowQaRoleSimulation,
+      ),
+    ),
+    ChangeNotifierProvider<InventoryViewModel>(
+      create: (_) => InventoryViewModel(repository: repo),
+    ),
+    ChangeNotifierProvider<OperationsViewModel>(
+      create: (_) => OperationsViewModel(repository: repo),
+    ),
+    ChangeNotifierProvider<SyncViewModel>(
+      create: (_) => SyncViewModel(
+        repository: repo,
+        syncEngine: syncEngine,
+        connectivity: connectivity,
+        httpApi: httpApi,
+        simulatedApi: simulatedApi,
+        deviceFeatures: deviceFeatures,
+      ),
+    ),
+  ];
+}
+
+/// Resolves a durable, non-evictable application documents directory for
+/// pre-F2.2 local offline persistence (FAUD-HIGH-01), with safe fallback
+/// if the path_provider platform plugin is unavailable in headless tests.
+Future<Directory> resolveDurableStateDirectory() async {
+  try {
+    return await getApplicationDocumentsDirectory();
+  } catch (e) {
+    debugPrint(
+      'SmartInventory: path_provider unavailable ($e); falling back to system temp directory.',
+    );
+    return Directory.systemTemp;
+  }
+}
+
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+
+  final appDir = await resolveDurableStateDirectory();
+  final stateFile = File(
+    '${appDir.path}${Platform.pathSeparator}smart_inventory_offline_state_v2.json',
+  );
+  final localRepo = LocalFileInventoryRepository(stateFile: stateFile);
+  await localRepo.initializeFromDisk();
+
+  runApp(
+    MultiProvider(
+      providers: buildSmartInventoryProviders(
+        repository: localRepo,
+        useLiveHttpTransport: true,
+      ),
+      child: const SmartInventoryApp(),
+    ),
+  );
+}
+
+class SmartInventoryApp extends StatelessWidget {
+  final Widget? home;
+
+  const SmartInventoryApp({super.key, this.home});
+
+  @override
+  Widget build(BuildContext context) {
+    final themeViewModel = context.watch<ThemeViewModel>();
+
+    return MaterialApp(
+      title: 'Smart Inventory',
+      debugShowCheckedModeBanner: false,
+      theme: AppTheme.lightTheme,
+      darkTheme: AppTheme.darkTheme,
+      themeMode: themeViewModel.themeMode,
+      home: home ?? const AppShellView(),
+    );
+  }
+}
