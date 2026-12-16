@@ -31,23 +31,18 @@ import { AdminGovernancePage } from './pages/AdminGovernancePage';
 type NavSection = 'dashboard' | 'catalog' | 'operations' | 'governance';
 
 const THEME_KEY = 'smart_inventory_theme';
-const SESSION_STORAGE_KEY = 'smart_inventory_session_v1';
+// SEC-02: Legacy Web Storage session key purged on mount/logout; tokens stay strictly in memory
+// until Gate 5 / Architecture A introduces HttpOnly cookie + CSRF auth on the Independent Admin Backend.
+const LEGACY_SESSION_STORAGE_KEY = 'smart_inventory_session_v1';
 
-function readStoredSession(): { session: AuthSession; workspaceId: string | null } | null {
+function purgeLegacyWebStorageSession() {
   try {
-    const raw = sessionStorage.getItem(SESSION_STORAGE_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw);
-    if (parsed?.session?.accessToken && parsed?.session?.user?.id) {
-      return {
-        session: parsed.session as AuthSession,
-        workspaceId: typeof parsed.workspaceId === 'string' ? parsed.workspaceId : null,
-      };
+    if (typeof sessionStorage !== 'undefined') {
+      sessionStorage.removeItem(LEGACY_SESSION_STORAGE_KEY);
     }
   } catch {
     // ignore storage errors
   }
-  return null;
 }
 
 function triggerCsvBrowserDownload(csv: string, filename: string) {
@@ -71,9 +66,8 @@ export function App() {
       return 'light';
     }
   });
-  const [initialStored] = useState(() => readStoredSession());
-  const [session, setSession] = useState<AuthSession | null>(() => initialStored?.session ?? null);
-  const [activeWorkspaceId, setActiveWorkspaceId] = useState<string | null>(() => initialStored?.workspaceId ?? null);
+  const [session, setSession] = useState<AuthSession | null>(null);
+  const [activeWorkspaceId, setActiveWorkspaceId] = useState<string | null>(null);
   const [nav, setNav] = useState<NavSection>('dashboard');
   const [loading, setLoading] = useState(false);
   const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
@@ -115,19 +109,8 @@ export function App() {
   }, [theme]);
 
   useEffect(() => {
-    try {
-      if (session) {
-        sessionStorage.setItem(
-          SESSION_STORAGE_KEY,
-          JSON.stringify({ session, workspaceId: activeWorkspaceId }),
-        );
-      } else {
-        sessionStorage.removeItem(SESSION_STORAGE_KEY);
-      }
-    } catch {
-      // ignore storage errors
-    }
-  }, [session, activeWorkspaceId]);
+    purgeLegacyWebStorageSession();
+  }, []);
 
   const toggleTheme = () => setTheme((prev) => (prev === 'light' ? 'dark' : 'light'));
 
@@ -270,6 +253,12 @@ export function App() {
 
   async function handleLogout() {
     await apiClient.logout();
+    apiClient.configure({
+      accessToken: null,
+      refreshToken: null,
+      workspaceId: null,
+    });
+    purgeLegacyWebStorageSession();
     setSession(null);
     setActiveWorkspaceId(null);
     setLastSyncedAt(null);
