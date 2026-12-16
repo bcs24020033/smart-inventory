@@ -180,6 +180,25 @@ export function authenticateRequest(request, db, env) {
   if (!payload || !payload.sub || typeof payload.sid !== 'string' || !payload.sid.trim()) {
     throw new DomainError(401, 'INVALID_TOKEN', 'Access token is invalid or expired.');
   }
+  // Architecture A: Enforce cryptographic realm/audience and session-prefix isolation
+  if (env.jwtAudience && payload.aud && payload.aud !== env.jwtAudience) {
+    throw new DomainError(
+      401,
+      'INVALID_TOKEN_AUDIENCE',
+      'Access token was issued for a different backend service.',
+    );
+  }
+  if (
+    env.sessionPrefix &&
+    env.sessionPrefix !== 'rt' &&
+    !payload.sid.startsWith(`${env.sessionPrefix}_`)
+  ) {
+    throw new DomainError(
+      401,
+      'INVALID_TOKEN_REALM',
+      'Access token session does not belong to this backend realm.',
+    );
+  }
   const user = cloneRow(
     db
       .prepare('SELECT id, email, display_name, is_active FROM users WHERE id = ?')

@@ -20,6 +20,7 @@ import '../../views/components/glass_button.dart';
 import '../../views/components/glass_card.dart';
 import '../../views/components/glass_ui_kit.dart';
 import '../../views/components/status_chip.dart';
+import '../inventory/facility_locator_sheet.dart';
 
 class DashboardView extends StatelessWidget {
   final ValueChanged<int> onNavigateTab;
@@ -51,6 +52,10 @@ class DashboardView extends StatelessWidget {
 
     return RefreshIndicator(
       onRefresh: () async {
+        if (syncVm.isOnline) {
+          await syncVm.runSyncNow();
+          await syncVm.pullLatestFromServer();
+        }
         await authVm.refresh();
         await invVm.refresh();
         await opsVm.refresh();
@@ -231,6 +236,16 @@ class DashboardView extends StatelessWidget {
                 onPressed: () => onNavigateTab(3),
               ),
               GlassButton(
+                label: 'Nearest Facility',
+                icon: Icons.near_me_outlined,
+                isPrimary: false,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: 10,
+                ),
+                onPressed: () => showFacilityLocatorSheet(context),
+              ),
+              GlassButton(
                 label: 'Export CSV',
                 icon: Icons.download_outlined,
                 isPrimary: false,
@@ -393,19 +408,45 @@ class DashboardView extends StatelessWidget {
             ),
             ...batchAlerts.map((b) {
               final product = invVm.productById(b.productId);
+              final nowUtc = DateTime.now().toUtc();
               final isQuarantined = b.status == PhysicalBatchStatus.quarantined;
+              final isExpired = b.isExpired(nowUtc);
+              final daysDelta =
+                  b.expiryDate?.toUtc().difference(nowUtc).inDays;
+              final isUrgent = isQuarantined ||
+                  isExpired ||
+                  (daysDelta != null && daysDelta <= 7);
+              final dateStr =
+                  b.expiryDate?.toIso8601String().split('T').first ?? '';
+              final subtitle = isQuarantined
+                  ? 'Quarantined — blocked from allocation (D05)'
+                  : isExpired
+                  ? 'Expired (${(daysDelta ?? 0).abs()}d overdue • $dateStr)'
+                  : daysDelta != null && daysDelta <= 0
+                  ? 'Expires today ($dateStr)'
+                  : 'Expires in ${daysDelta ?? 0}d ($dateStr)';
+              final chipLabel = isQuarantined
+                  ? 'Quarantined'
+                  : isExpired
+                  ? 'Expired'
+                  : daysDelta != null && daysDelta <= 0
+                  ? 'Today'
+                  : '${daysDelta ?? 0}d left';
               return Padding(
                 padding: const EdgeInsets.only(bottom: AppSpacing.xs),
                 child: GlassCard(
                   padding: AppSpacing.paddingSm,
-                  onTap: () => onNavigateTab(1),
+                  onTap: () {
+                    invVm.setFilterMode(InventoryFilterMode.expiringSoon);
+                    onNavigateTab(1);
+                  },
                   child: Row(
                     children: [
                       Icon(
                         isQuarantined
                             ? Icons.gpp_bad_outlined
                             : Icons.event_busy_outlined,
-                        color: isQuarantined
+                        color: isUrgent
                             ? AppColors.dangerRed
                             : AppColors.warningOrange,
                       ),
@@ -419,17 +460,15 @@ class DashboardView extends StatelessWidget {
                               style: Theme.of(context).textTheme.bodyLarge,
                             ),
                             Text(
-                              isQuarantined
-                                  ? 'Quarantined — blocked from allocation (D05)'
-                                  : 'Expiring soon: ${b.expiryDate?.toIso8601String().split("T").first ?? ""}',
+                              subtitle,
                               style: Theme.of(context).textTheme.labelSmall,
                             ),
                           ],
                         ),
                       ),
                       StatusChip(
-                        label: isQuarantined ? 'Quarantined' : 'Expiring',
-                        type: isQuarantined
+                        label: chipLabel,
+                        type: isUrgent
                             ? StatusChipType.danger
                             : StatusChipType.warning,
                       ),

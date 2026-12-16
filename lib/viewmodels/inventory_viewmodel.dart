@@ -12,7 +12,14 @@ import '../data/repositories/inventory_repository_contract.dart';
 import '../models/domain_entities.dart';
 import 'error_formatter.dart';
 
-enum InventoryFilterMode { all, lowStock, batchTracked, nonBatched, archived }
+enum InventoryFilterMode {
+  all,
+  lowStock,
+  expiringSoon,
+  batchTracked,
+  nonBatched,
+  archived,
+}
 
 class InventoryViewModel extends ChangeNotifier {
   final IInventoryRepository _repository;
@@ -162,8 +169,47 @@ class InventoryViewModel extends ChangeNotifier {
         .toList(growable: false);
   }
 
+  bool hasBatchAlert(String productId) {
+    final alertIds = expiringOrQuarantinedBatches.map((b) => b.productId).toSet();
+    return alertIds.contains(productId);
+  }
+
+  List<ProductItem> get productsWithBatchAlerts {
+    final alertIds = expiringOrQuarantinedBatches.map((b) => b.productId).toSet();
+    return _products
+        .where((p) => !p.isArchived && alertIds.contains(p.id))
+        .toList(growable: false);
+  }
+
+  /// Returns the highest-urgency batch alert for [productId]:
+  /// expired > quarantined > soonest expiring within 30 days.
+  PhysicalBatchItem? mostUrgentAlertBatch(String productId) {
+    final now = DateTime.now().toUtc();
+    final alerts = expiringOrQuarantinedBatches
+        .where((b) => b.productId == productId)
+        .toList();
+    if (alerts.isEmpty) return null;
+    alerts.sort((a, b) {
+      int rank(PhysicalBatchItem item) {
+        if (item.isExpired(now)) return 0;
+        if (item.status == PhysicalBatchStatus.quarantined) return 1;
+        return 2;
+      }
+
+      final rCmp = rank(a).compareTo(rank(b));
+      if (rCmp != 0) return rCmp;
+      final aExp = a.expiryDate ?? DateTime.utc(9999);
+      final bExp = b.expiryDate ?? DateTime.utc(9999);
+      return aExp.compareTo(bExp);
+    });
+    return alerts.first;
+  }
+
   List<ProductItem> get filteredProducts {
     final q = _searchQuery.trim().toLowerCase();
+    final alertProductIds = _filterMode == InventoryFilterMode.expiringSoon
+        ? expiringOrQuarantinedBatches.map((b) => b.productId).toSet()
+        : const <String>{};
     return _products.where((p) {
       if (_selectedCategoryId != null && p.categoryId != _selectedCategoryId) {
         return false;
@@ -173,6 +219,8 @@ class InventoryViewModel extends ChangeNotifier {
           break;
         case InventoryFilterMode.lowStock:
           if (!isProductLowStock(p)) return false;
+        case InventoryFilterMode.expiringSoon:
+          if (p.isArchived || !alertProductIds.contains(p.id)) return false;
         case InventoryFilterMode.batchTracked:
           if (!p.isBatchTracked) return false;
         case InventoryFilterMode.nonBatched:

@@ -111,11 +111,29 @@ export function DashboardPage({
                 <span><strong>QUARANTINED {b.batch_number}</strong> — {b.product_name} ({b.quarantine_reason || 'Hold'})</span>
               </div>
             ))}
-            {report.expiringBatches.map((b) => (
-              <div key={b.id} className="alert-banner warning">
-                <span><strong>EXPIRING {b.batch_number}</strong> — {b.product_name} (Exp: {b.expiry_date})</span>
-              </div>
-            ))}
+            {report.expiringBatches.map((b) => {
+              const expiryMs = b.expiry_date ? Date.parse(`${b.expiry_date}T00:00:00Z`) : NaN;
+              const todayUtc = Date.parse(`${new Date().toISOString().slice(0, 10)}T00:00:00Z`);
+              const daysUntil = Number.isFinite(expiryMs)
+                ? Math.round((expiryMs - todayUtc) / 86_400_000)
+                : null;
+              const isExpired = daysUntil !== null && daysUntil < 0;
+              const isUrgent = daysUntil !== null && daysUntil >= 0 && daysUntil <= 7;
+              const badge = isExpired
+                ? `EXPIRED (${Math.abs(daysUntil)}d overdue)`
+                : daysUntil === 0
+                  ? 'EXPIRES TODAY'
+                  : daysUntil !== null
+                    ? `EXPIRING IN ${daysUntil}d`
+                    : 'EXPIRING';
+              return (
+                <div key={b.id} className={`alert-banner ${isExpired || isUrgent ? 'error' : 'warning'}`}>
+                  <span>
+                    <strong>{badge} • {b.batch_number}</strong> — {b.product_name} (Exp: {b.expiry_date})
+                  </span>
+                </div>
+              );
+            })}
             {report.quarantinedBatches.length === 0 && report.expiringBatches.length === 0 && (
               <p style={{ color: 'var(--text-muted)', fontSize: '0.88rem' }}>No batch exceptions active.</p>
             )}

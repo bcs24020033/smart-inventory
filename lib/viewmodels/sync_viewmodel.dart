@@ -20,6 +20,20 @@ import '../services/secure_storage_service.dart';
 import '../services/service_contracts.dart';
 import 'error_formatter.dart';
 
+class SyncNotificationEvent {
+  final String title;
+  final String body;
+  final bool isWarning;
+  final DateTime timestamp;
+
+  SyncNotificationEvent({
+    required this.title,
+    required this.body,
+    this.isWarning = false,
+    DateTime? timestamp,
+  }) : timestamp = timestamp ?? DateTime.now().toUtc();
+}
+
 class SyncViewModel extends ChangeNotifier {
   static const String apiBaseUrlStorageKey = 'smart_inventory_api_base_url_v1';
 
@@ -40,6 +54,31 @@ class SyncViewModel extends ChangeNotifier {
   List<SyncQueueItemSnapshot> _queueItems = const [];
   List<SyncQueueItemSnapshot> _allQueueItems = const [];
   StreamSubscription<bool>? _connectivitySub;
+  final StreamController<SyncNotificationEvent> _notificationController =
+      StreamController<SyncNotificationEvent>.broadcast();
+
+  Stream<SyncNotificationEvent> get notificationEvents =>
+      _notificationController.stream;
+
+  /// Asynchronously dispatches an operational alert to both the in-app reactive
+  /// notification stream (toast/snackbar) and Android's native NotificationManager.
+  void dispatchAsyncNotification({
+    required String title,
+    required String body,
+    bool isWarning = false,
+  }) {
+    if (!_notificationController.isClosed) {
+      _notificationController.add(
+        SyncNotificationEvent(title: title, body: body, isWarning: isWarning),
+      );
+    }
+    final df = _deviceFeatures;
+    if (df != null) {
+      unawaited(
+        df.showLocalNotification(title: title, body: body).catchError((_) => false),
+      );
+    }
+  }
 
   SyncViewModel({
     required this._repository,
@@ -57,7 +96,20 @@ class SyncViewModel extends ChangeNotifier {
           ? 'Network restored — syncing queued mutations.'
           : 'Network lost — offline mode active (writes continue queuing safely).';
       notifyListeners();
-      unawaited(refresh());
+      if (online) {
+        dispatchAsyncNotification(
+          title: 'Network Restored',
+          body: 'Back online — automatically synchronizing queued inventory changes.',
+        );
+        unawaited(runSyncNow());
+      } else {
+        dispatchAsyncNotification(
+          title: 'Offline Mode Active',
+          body: 'Changes are cached locally and will sync automatically on reconnection.',
+          isWarning: true,
+        );
+        unawaited(refresh());
+      }
     });
     if (_secureStorage != null) {
       unawaited(loadPersistedApiBaseUrl());
@@ -67,6 +119,7 @@ class SyncViewModel extends ChangeNotifier {
   @override
   void dispose() {
     _connectivitySub?.cancel();
+    _notificationController.close();
     super.dispose();
   }
 
@@ -248,6 +301,20 @@ class SyncViewModel extends ChangeNotifier {
           'Sync cycle complete: ${summary.acknowledgedCount} ACK, '
           '${summary.retriedCount} retry, ${summary.conflictCount} conflict, '
           '${summary.failedCount} failed.';
+      if (summary.conflictCount > 0 || summary.failedCount > 0) {
+        dispatchAsyncNotification(
+          title: 'Sync Attention Required',
+          body:
+              '${summary.conflictCount} conflict(s) and ${summary.failedCount} failed item(s) need review in Sync Queue.',
+          isWarning: true,
+        );
+      } else if (summary.acknowledgedCount > 0) {
+        dispatchAsyncNotification(
+          title: 'Offline Sync Complete',
+          body:
+              '${summary.acknowledgedCount} queued inventory operation(s) acknowledged by server.',
+        );
+      }
     }
     await refresh();
     return summary;

@@ -21,11 +21,43 @@ import { cloneRow, cloneRows, withTransaction } from '../db/connection.js';
 import { ensureGuestDemoSeeded, ensureUnitsOfMeasureSeeded } from '../db/seed.js';
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const ADMIN_ELIGIBLE_ROLES = new Set(['OWNER', 'ADMIN', 'MANAGER']);
+
+function hasAdminBackendAccess(db, userId) {
+  const rows = cloneRows(
+    db
+      .prepare(`
+        SELECT m.role, cr.permissions_json
+        FROM workspace_memberships m
+        JOIN workspaces w ON w.id = m.workspace_id
+        LEFT JOIN custom_roles cr ON cr.id = m.custom_role_id
+        WHERE m.user_id = ? AND m.status = 'ACTIVE' AND w.status != 'DELETED'
+      `)
+      .all(userId),
+  );
+  return rows.some((row) => {
+    if (ADMIN_ELIGIBLE_ROLES.has(row.role)) return true;
+    if (row.permissions_json) {
+      try {
+        const perms = JSON.parse(row.permissions_json);
+        return (
+          Array.isArray(perms) &&
+          (perms.includes('audit:read') || perms.includes('member:manage'))
+        );
+      } catch {
+        return false;
+      }
+    }
+    return false;
+  });
+}
 
 function issueSessionTokens(db, env, user, { isGuest = false } = {}) {
   const guestFlag = Boolean(isGuest || user.id === GUEST_USER_ID);
-  const sessionId = generateId('rt');
-  const refreshToken = generateOpaqueToken('rft');
+  const sessionPrefix = env.sessionPrefix || 'rt';
+  const refreshPrefix = env.refreshTokenPrefix || 'rft';
+  const sessionId = generateId(sessionPrefix);
+  const refreshToken = generateOpaqueToken(refreshPrefix);
   const now = new Date();
   const expiresAt = new Date(now.getTime() + env.refreshTokenTtlSeconds * 1000).toISOString();
   db.prepare(`
@@ -33,11 +65,13 @@ function issueSessionTokens(db, env, user, { isGuest = false } = {}) {
     VALUES (?, ?, ?, ?, NULL, ?)
   `).run(sessionId, user.id, sha256Hex(refreshToken), expiresAt, now.toISOString());
 
-  // SEC-01: Bind JWT sid to persisted refresh_tokens.id for immediate revocation on logout/password change
+  // SEC-01 + Architecture A: Bind JWT sid to persisted refresh_tokens.id and scope aud to service realm
   const accessToken = signJwt(
     {
       sub: user.id,
       sid: sessionId,
+      aud: env.jwtAudience || 'smart-inventory-combined',
+      realm: env.serviceRole || 'combined',
       jti: generateId('jti'),
       email: user.email,
       name: user.display_name,
@@ -91,6 +125,15 @@ export function registerAuthRoutes(app, { db, env }) {
     );
     if (!user || !user.is_active || user.id === GUEST_USER_ID || !verifyPassword(password, user.password_hash)) {
       throw new DomainError(401, 'INVALID_CREDENTIALS', 'Invalid email or password.');
+    }
+
+    // Architecture A: Independent Admin Backend enforces admin/management membership eligibility at login
+    if (env.serviceRole === 'admin' && !hasAdminBackendAccess(db, user.id)) {
+      throw new DomainError(
+        403,
+        'ADMIN_ACCESS_REQUIRED',
+        'Admin Backend login requires an active OWNER, ADMIN, or MANAGER workspace membership. Use the Mobile/User Backend for STAFF operations.',
+      );
     }
 
     const tokens = issueSessionTokens(db, env, user);
@@ -272,6 +315,18 @@ export function registerAuthRoutes(app, { db, env }) {
     if (!stored || stored.revoked_at || new Date(stored.expires_at).getTime() <= Date.now()) {
       throw new DomainError(401, 'INVALID_REFRESH_TOKEN', 'Refresh token is expired or revoked.');
     }
+    // Architecture A: Reject cross-realm refresh tokens (User <-> Admin isolation)
+    if (
+      env.sessionPrefix &&
+      env.sessionPrefix !== 'rt' &&
+      !String(stored.id).startsWith(`${env.sessionPrefix}_`)
+    ) {
+      throw new DomainError(
+        401,
+        'INVALID_REFRESH_TOKEN_REALM',
+        'Refresh token was issued for a different backend service.',
+      );
+    }
     const user = cloneRow(
       db.prepare('SELECT id, email, display_name, is_active FROM users WHERE id = ?').get(stored.user_id),
     );
@@ -302,16 +357,23 @@ export function registerAuthRoutes(app, { db, env }) {
     const now = new Date().toISOString();
     const refreshToken = String(request.body?.refreshToken || '').trim();
     if (refreshToken) {
-      db.prepare(
-        'UPDATE refresh_tokens SET revoked_at = ? WHERE token_hash = ? AND revoked_at IS NULL',
-      ).run(now, sha256Hex(refreshToken));
+      if (env.sessionPrefix && env.sessionPrefix !== 'rt') {
+        db.prepare(
+          'UPDATE refresh_tokens SET revoked_at = ? WHERE token_hash = ? AND id LIKE ? AND revoked_at IS NULL',
+        ).run(now, sha256Hex(refreshToken), `${env.sessionPrefix}_%`);
+      } else {
+        db.prepare(
+          'UPDATE refresh_tokens SET revoked_at = ? WHERE token_hash = ? AND revoked_at IS NULL',
+        ).run(now, sha256Hex(refreshToken));
+      }
     }
     // SEC-01: Also revoke by Bearer access token sid even when refreshToken is omitted
     const authHeader = request.headers.authorization || '';
     if (authHeader.startsWith('Bearer ')) {
       const token = authHeader.slice(7).trim();
       const payload = verifyJwt(token, env.jwtSecret);
-      if (payload?.sub && typeof payload?.sid === 'string' && payload.sid.trim()) {
+      const audienceOk = !env.jwtAudience || !payload?.aud || payload.aud === env.jwtAudience;
+      if (audienceOk && payload?.sub && typeof payload?.sid === 'string' && payload.sid.trim()) {
         db.prepare(
           'UPDATE refresh_tokens SET revoked_at = ? WHERE id = ? AND user_id = ? AND revoked_at IS NULL',
         ).run(now, payload.sid, payload.sub);

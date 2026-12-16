@@ -112,4 +112,17 @@ class DeviceFeaturesService {
       return null;
     }
   }
+
+  /// Opens the native Android Gallery / Photo Picker and returns a JPEG
+  /// Base64-encoded image string (downscaled safely on-device for upload).
+  Future<String?> pickPhotoFromGalleryBase64() async {
+    try {
+      return await _channel.invokeMethod<String>('pickImageFromGalleryBase64');
+    } on MissingPluginException {
+      return null;
+    } on PlatformException catch (e) {
+      debugPrint('DeviceFeaturesService: gallery pick error: ${e.message}');
+      return null;
+    }
+  }
 }

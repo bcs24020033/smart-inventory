@@ -14,16 +14,34 @@ This guide describes how to launch and demonstrate **Smart Inventory** locally a
 
 ---
 
-## 2. Step 1 — Start the Local Node.js Backend
+## 2. Step 1 — Start the Architecture A Local Backends
+
+Smart Inventory implements **Architecture A** with a **User Backend** (`:4000`, for Flutter Mobile & offline sync) and an **Independent Admin Backend** (`:4001`, for React Web Admin & governance), both sharing the same local SQLite WAL business database with strict JWT audience and refresh-token realm isolation (`smart-inventory-user` vs `smart-inventory-admin`).
+
+### Option A — Launch Both Services Together (Recommended)
 
 ```powershell
 cd C:\Users\Ling\StudioProjects\smart_inventory\backend
-node src/server.js
+npm.cmd run start:all
 ```
 
-- Listens on `http://0.0.0.0:4000` (API base: `http://localhost:4000/api/v1`; Android Emulator alias: `http://10.0.2.2:4000/api/v1`).
-- Automatically initializes SQLite WAL database, immutability triggers, demo workspaces (`ws_apex`, `ws_guest_demo`), sample products, batches, warehouses, and notifications in development mode.
-- Health check: `GET http://localhost:4000/health` returns `200 OK`.
+### Option B — Launch Each Backend Independently
+
+```powershell
+# Terminal 1 — User Backend (Flutter Mobile + Offline Sync)
+cd C:\Users\Ling\StudioProjects\smart_inventory\backend
+npm.cmd run start:user
+
+# Terminal 2 — Independent Admin Backend (React Web Admin + Governance)
+cd C:\Users\Ling\StudioProjects\smart_inventory\backend
+npm.cmd run start:admin
+```
+
+- **User Backend** listens on `http://0.0.0.0:4000` (API base: `http://localhost:4000/api/v1`; Android Emulator alias: `http://10.0.2.2:4000/api/v1`).
+  - Health check: `GET http://localhost:4000/api/v1/health` returns `200 OK` with `"architecture": "ARCHITECTURE_A"`, `"architectureRole": "USER_BACKEND"`, `"authAudience": "smart-inventory-user"`.
+- **Independent Admin Backend** listens on `http://0.0.0.0:4001` (API base: `http://localhost:4001/api/v1`).
+  - Health check: `GET http://localhost:4001/api/v1/health` returns `200 OK` with `"architecture": "ARCHITECTURE_A"`, `"architectureRole": "ADMIN_BACKEND"`, `"authAudience": "smart-inventory-admin"`.
+- Automatically initializes the shared SQLite WAL database (`PRAGMA busy_timeout = 5000`), immutability triggers, demo workspaces (`ws_apex`, `ws_guest_demo`), sample products, expiring/quarantined batches, warehouses, and notifications in development mode.
 
 ---
 
@@ -34,6 +52,7 @@ cd C:\Users\Ling\StudioProjects\smart_inventory\web_admin
 npm.cmd run dev
 ```
 
+- Connects by default to the **Independent Admin Backend** at `http://localhost:4001/api/v1` (overridable via `VITE_ADMIN_API_BASE_URL` or `VITE_API_BASE_URL`).
 - Open the printed local Vite URL (default `http://localhost:5173`).
 - Optionally build and preview the production bundle:
   ```powershell
@@ -52,7 +71,8 @@ adb -s emulator-5554 install -r build\app\outputs\flutter-apk\app-debug.apk
 adb -s emulator-5554 shell am start -n com.smartinventory.smart_inventory/.MainActivity
 ```
 
-- Default endpoint is pre-configured to `http://10.0.2.2:4000/api/v1` (editable via **Configure Server URL** on Login or **Server URL** under Admin).
+- Default endpoint is pre-configured to the **User Backend** at `http://10.0.2.2:4000/api/v1` (editable via **Configure Server URL** on Login or **Server URL** under Admin).
+- Debug builds use `android/app/src/debug/res/xml/network_security_config.xml` (loopback HTTP allowed for emulator/local dev), while `android/app/src/main/res/xml/network_security_config.xml` enforces HTTPS-only (`cleartextTrafficPermitted="false"`) for non-debug builds.
 
 ---
 

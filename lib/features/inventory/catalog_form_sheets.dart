@@ -5,6 +5,9 @@
 /// and AUD-HIGH-08 (complete catalog & location CRUD).
 library;
 
+import 'dart:convert';
+import 'dart:typed_data';
+
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
@@ -98,7 +101,63 @@ class _CreateProductSheetState extends State<_CreateProductSheet> {
   bool _allowFractional = false;
   int _maxDecimalPlaces = 3;
   String? _capturedPhotoStatus;
+  Uint8List? _capturedPhotoBytes;
   String? _errorText;
+
+  Future<void> _attachPhoto({required bool fromGallery}) async {
+    final deviceFeatures = context.read<DeviceFeaturesService>();
+    final api = context.read<IRestApiService>();
+    final authVm = context.read<AuthWorkspaceViewModel>();
+    final wsId = authVm.activeWorkspace?.id;
+    final base64Photo = fromGallery
+        ? await deviceFeatures.pickPhotoFromGalleryBase64()
+        : await deviceFeatures.capturePhotoBase64();
+    if (!mounted) return;
+    if (base64Photo == null || base64Photo.isEmpty) {
+      setState(
+        () => _capturedPhotoStatus = fromGallery
+            ? 'Gallery selection unavailable or cancelled.'
+            : 'Camera unavailable or capture cancelled.',
+      );
+      return;
+    }
+    Uint8List? decoded;
+    try {
+      decoded = base64Decode(base64Photo);
+    } catch (_) {
+      decoded = null;
+    }
+    if (api is HttpRestApiService && wsId != null) {
+      try {
+        final res = await api.postJson(
+          workspaceId: wsId,
+          path: '/uploads/images',
+          body: {
+            'filename':
+                '${_skuCtrl.text.trim().isEmpty ? 'product' : _skuCtrl.text.trim()}.jpg',
+            'base64': base64Photo,
+          },
+          requireAuth: true,
+        );
+        if (!mounted) return;
+        final fileObj = res['file'] as Map?;
+        setState(() {
+          _capturedPhotoBytes = decoded;
+          _capturedPhotoStatus =
+              'Uploaded (${fromGallery ? 'Gallery' : 'Camera'}): ${fileObj?['url'] ?? fileObj?['id'] ?? 'ok'}';
+        });
+        return;
+      } catch (_) {
+        // Fall back to local capture confirmation when offline
+      }
+    }
+    if (!mounted) return;
+    setState(() {
+      _capturedPhotoBytes = decoded;
+      _capturedPhotoStatus =
+          '${fromGallery ? 'Gallery image' : 'Camera photo'} attached locally (${base64Photo.length} chars)';
+    });
+  }
 
   @override
   void initState() {
@@ -255,78 +314,68 @@ class _CreateProductSheetState extends State<_CreateProductSheet> {
             ),
           ],
           const SizedBox(height: AppSpacing.sm),
-          Row(
-            children: [
-              Expanded(
-                child: Text(
-                  _capturedPhotoStatus ?? 'Product Photo: None attached',
-                  style: Theme.of(context).textTheme.labelSmall,
-                ),
-              ),
-              TextButton.icon(
-                onPressed: () async {
-                  final deviceFeatures = context.read<DeviceFeaturesService>();
-                  final api = context.read<IRestApiService>();
-                  final wsId = authVm.activeWorkspace?.id;
-                  final base64Photo = await deviceFeatures.capturePhotoBase64();
-                  if (!mounted) return;
-                  if (base64Photo == null || base64Photo.isEmpty) {
-                    setState(
-                      () => _capturedPhotoStatus =
-                          'Camera unavailable or capture cancelled.',
-                    );
-                    return;
-                  }
-                  if (api is HttpRestApiService && wsId != null) {
-                    try {
-                      final res = await api.postJson(
-                        workspaceId: wsId,
-                        path: '/uploads/images',
-                        body: {
-                          'filename':
-                              '${_skuCtrl.text.trim().isEmpty ? 'product' : _skuCtrl.text.trim()}.jpg',
-                          'base64': base64Photo,
-                        },
-                        requireAuth: true,
-                      );
-                      if (!mounted) return;
-                      final fileObj = res['file'] as Map?;
-                      setState(
-                        () => _capturedPhotoStatus =
-                            'Uploaded: ${fileObj?['url'] ?? fileObj?['id'] ?? 'ok'}',
-                      );
-                      return;
-                    } catch (_) {
-                      // Fall back to local capture confirmation when offline
-                    }
-                  }
-                  if (!mounted) return;
-                  setState(
-                    () => _capturedPhotoStatus =
-                        'Photo captured locally (${base64Photo.length} chars)',
-                  );
-                },
-                icon: const Icon(Icons.camera_alt_outlined, size: 16),
-                label: const Text('Capture Photo'),
-              ),
-            ],
+          _ProductPhotoPickerCard(
+            statusText:
+                _capturedPhotoStatus ?? 'Product Photo: None attached (Camera or Gallery)',
+            previewBytes: _capturedPhotoBytes,
+            onCaptureCamera: () => _attachPhoto(fromGallery: false),
+            onPickGallery: () => _attachPhoto(fromGallery: true),
+            onClear: _capturedPhotoBytes == null && _capturedPhotoStatus == null
+                ? null
+                : () => setState(() {
+                    _capturedPhotoBytes = null;
+                    _capturedPhotoStatus = null;
+                  }),
           ),
           const SizedBox(height: AppSpacing.md),
           GlassButton(
             label: 'Create Product',
             icon: Icons.check_rounded,
             onPressed: () async {
+              final sku = _skuCtrl.text.trim();
+              final name = _nameCtrl.text.trim();
+              final barcode = _barcodeCtrl.text.trim();
+              if (sku.length < 2 ||
+                  sku.length > 32 ||
+                  !RegExp(r'^[A-Za-z0-9._-]+$').hasMatch(sku)) {
+                setState(
+                  () => _errorText =
+                      'SKU must be 2–32 characters using letters, numbers, ".", "_", or "-".',
+                );
+                return;
+              }
+              if (name.length < 2) {
+                setState(
+                  () => _errorText =
+                      'Product Name is required (at least 2 characters).',
+                );
+                return;
+              }
+              if (barcode.isNotEmpty && barcode.length < 4) {
+                setState(
+                  () => _errorText =
+                      'Barcode must be at least 4 characters when provided.',
+                );
+                return;
+              }
               try {
                 final threshold = QuantityMath.parseExactDecimal(
                   _thresholdCtrl.text.trim().isEmpty
                       ? '0'
                       : _thresholdCtrl.text,
                 );
+                if (threshold < 0) {
+                  setState(
+                    () => _errorText =
+                        'Low stock alert threshold cannot be negative.',
+                  );
+                  return;
+                }
                 final err = await invVm.createProduct(
-                  sku: _skuCtrl.text,
-                  name: _nameCtrl.text,
+                  sku: sku,
+                  name: name,
                   categoryId: _selectedCatId,
-                  primaryBarcode: _barcodeCtrl.text,
+                  primaryBarcode: barcode,
                   baseUomId: _selectedUomId,
                   isBatchTracked: _isBatchTracked,
                   fractionalPolicy: ProductFractionalPolicy(
@@ -373,6 +422,58 @@ class _EditProductSheetState extends State<_EditProductSheet> {
   late final TextEditingController _thresholdCtrl;
   String? _selectedCatId;
   String? _capturedPhotoStatus;
+  Uint8List? _capturedPhotoBytes;
+
+  Future<void> _attachEditPhoto({required bool fromGallery}) async {
+    final deviceFeatures = context.read<DeviceFeaturesService>();
+    final api = context.read<IRestApiService>();
+    final authVm = context.read<AuthWorkspaceViewModel>();
+    final wsId = authVm.activeWorkspace?.id;
+    final base64Photo = fromGallery
+        ? await deviceFeatures.pickPhotoFromGalleryBase64()
+        : await deviceFeatures.capturePhotoBase64();
+    if (!mounted) return;
+    if (base64Photo == null || base64Photo.isEmpty) {
+      setState(
+        () => _capturedPhotoStatus = fromGallery
+            ? 'Gallery selection unavailable or cancelled.'
+            : 'Camera unavailable or capture cancelled.',
+      );
+      return;
+    }
+    Uint8List? decoded;
+    try {
+      decoded = base64Decode(base64Photo);
+    } catch (_) {
+      decoded = null;
+    }
+    if (api is HttpRestApiService && wsId != null) {
+      try {
+        final res = await api.postJson(
+          workspaceId: wsId,
+          path: '/uploads/images',
+          body: {'filename': '${widget.product.sku}.jpg', 'base64': base64Photo},
+          requireAuth: true,
+        );
+        if (!mounted) return;
+        final fileObj = res['file'] as Map?;
+        setState(() {
+          _capturedPhotoBytes = decoded;
+          _capturedPhotoStatus =
+              'Uploaded (${fromGallery ? 'Gallery' : 'Camera'}): ${fileObj?['url'] ?? fileObj?['id'] ?? 'ok'}';
+        });
+        return;
+      } catch (_) {
+        // Fall back to local capture confirmation when offline
+      }
+    }
+    if (!mounted) return;
+    setState(() {
+      _capturedPhotoBytes = decoded;
+      _capturedPhotoStatus =
+          '${fromGallery ? 'Gallery image' : 'Camera photo'} attached locally (${base64Photo.length} chars)';
+    });
+  }
   String? _errorText;
 
   @override
@@ -457,72 +558,43 @@ class _EditProductSheetState extends State<_EditProductSheet> {
             keyboardType: const TextInputType.numberWithOptions(decimal: true),
           ),
           const SizedBox(height: AppSpacing.sm),
-          Row(
-            children: [
-              Expanded(
-                child: Text(
-                  _capturedPhotoStatus ?? 'Product Photo: Unchanged',
-                  style: Theme.of(context).textTheme.labelSmall,
-                ),
-              ),
-              TextButton.icon(
-                onPressed: () async {
-                  final deviceFeatures = context.read<DeviceFeaturesService>();
-                  final api = context.read<IRestApiService>();
-                  final wsId = authVm.activeWorkspace?.id;
-                  final base64Photo = await deviceFeatures.capturePhotoBase64();
-                  if (!mounted) return;
-                  if (base64Photo == null || base64Photo.isEmpty) {
-                    setState(
-                      () => _capturedPhotoStatus =
-                          'Camera unavailable or capture cancelled.',
-                    );
-                    return;
-                  }
-                  if (api is HttpRestApiService && wsId != null) {
-                    try {
-                      final res = await api.postJson(
-                        workspaceId: wsId,
-                        path: '/uploads/images',
-                        body: {
-                          'filename': '${widget.product.sku}.jpg',
-                          'base64': base64Photo,
-                        },
-                        requireAuth: true,
-                      );
-                      if (!mounted) return;
-                      final fileObj = res['file'] as Map?;
-                      setState(
-                        () => _capturedPhotoStatus =
-                            'Uploaded: ${fileObj?['url'] ?? fileObj?['id'] ?? 'ok'}',
-                      );
-                      return;
-                    } catch (_) {
-                      // Fall back to local capture confirmation when offline
-                    }
-                  }
-                  if (!mounted) return;
-                  setState(
-                    () => _capturedPhotoStatus =
-                        'Photo captured locally (${base64Photo.length} chars)',
-                  );
-                },
-                icon: const Icon(Icons.camera_alt_outlined, size: 16),
-                label: const Text('Capture Photo'),
-              ),
-            ],
+          _ProductPhotoPickerCard(
+            statusText: _capturedPhotoStatus ?? 'Product Photo: Unchanged',
+            previewBytes: _capturedPhotoBytes,
+            onCaptureCamera: () => _attachEditPhoto(fromGallery: false),
+            onPickGallery: () => _attachEditPhoto(fromGallery: true),
+            onClear: _capturedPhotoBytes == null && _capturedPhotoStatus == null
+                ? null
+                : () => setState(() {
+                    _capturedPhotoBytes = null;
+                    _capturedPhotoStatus = null;
+                  }),
           ),
           const SizedBox(height: AppSpacing.md),
           GlassButton(
             label: 'Save Changes',
             icon: Icons.check_rounded,
             onPressed: () async {
+              if (_nameCtrl.text.trim().length < 2) {
+                setState(
+                  () => _errorText =
+                      'Product Name is required (at least 2 characters).',
+                );
+                return;
+              }
               try {
                 final threshold = QuantityMath.parseExactDecimal(
                   _thresholdCtrl.text.trim().isEmpty
                       ? '0'
                       : _thresholdCtrl.text,
                 );
+                if (threshold < 0) {
+                  setState(
+                    () => _errorText =
+                        'Low stock alert threshold cannot be negative.',
+                  );
+                  return;
+                }
                 final err = await invVm.updateProduct(
                   productId: widget.product.id,
                   name: _nameCtrl.text,
@@ -630,6 +702,8 @@ class _CreateCategorySheetState extends State<_CreateCategorySheet> {
   }
 }
 
+
+
 class _CreateWarehouseSheet extends StatefulWidget {
   const _CreateWarehouseSheet();
 
@@ -708,6 +782,8 @@ class _CreateWarehouseSheetState extends State<_CreateWarehouseSheet> {
     );
   }
 }
+
+
 
 class _CreateLocationSheet extends StatefulWidget {
   const _CreateLocationSheet();
@@ -859,6 +935,8 @@ class _CreateLocationSheetState extends State<_CreateLocationSheet> {
     );
   }
 }
+
+
 
 class _AddPackagingSheet extends StatefulWidget {
   final ProductItem product;
@@ -1061,6 +1139,94 @@ class _CreateBatchSheetState extends State<_CreateBatchSheet> {
               if (!context.mounted) return;
               Navigator.of(context).pop();
             },
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _ProductPhotoPickerCard extends StatelessWidget {
+  final String statusText;
+  final Uint8List? previewBytes;
+  final VoidCallback onCaptureCamera;
+  final VoidCallback onPickGallery;
+  final VoidCallback? onClear;
+
+  const _ProductPhotoPickerCard({
+    required this.statusText,
+    required this.previewBytes,
+    required this.onCaptureCamera,
+    required this.onPickGallery,
+    this.onClear,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: AppSpacing.paddingSm,
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(
+          color: Theme.of(context).dividerColor.withValues(alpha: 0.4),
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              if (previewBytes != null) ...[
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(8),
+                  child: Image.memory(
+                    previewBytes!,
+                    width: 48,
+                    height: 48,
+                    fit: BoxFit.cover,
+                    errorBuilder: (context, error, stackTrace) => Container(
+                      width: 48,
+                      height: 48,
+                      alignment: Alignment.center,
+                      color: Theme.of(
+                        context,
+                      ).colorScheme.primary.withValues(alpha: 0.12),
+                      child: const Icon(Icons.image_outlined, size: 22),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: AppSpacing.sm),
+              ],
+              Expanded(
+                child: Text(
+                  statusText,
+                  style: Theme.of(context).textTheme.labelSmall,
+                ),
+              ),
+              if (onClear != null)
+                IconButton(
+                  tooltip: 'Clear Photo',
+                  onPressed: onClear,
+                  icon: const Icon(Icons.close_rounded, size: 18),
+                ),
+            ],
+          ),
+          const SizedBox(height: AppSpacing.xs),
+          Wrap(
+            spacing: AppSpacing.xs,
+            runSpacing: 4,
+            children: [
+              TextButton.icon(
+                onPressed: onCaptureCamera,
+                icon: const Icon(Icons.camera_alt_outlined, size: 16),
+                label: const Text('Capture Photo'),
+              ),
+              TextButton.icon(
+                onPressed: onPickGallery,
+                icon: const Icon(Icons.photo_library_outlined, size: 16),
+                label: const Text('Gallery'),
+              ),
+            ],
           ),
         ],
       ),

@@ -2,6 +2,8 @@
 /// Bottom Navigation Bar (Compact) & Navigation Rail (Tablet/Desktop).
 library;
 
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
@@ -31,6 +33,7 @@ class AppShellView extends StatefulWidget {
 class _AppShellViewState extends State<AppShellView> {
   int _selectedIndex = 0;
   String? _lastBoundWorkspaceId;
+  StreamSubscription<SyncNotificationEvent>? _notifSub;
 
   @override
   void initState() {
@@ -38,9 +41,32 @@ class _AppShellViewState extends State<AppShellView> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       context.read<AuthWorkspaceViewModel>().bootstrapSession();
+      final syncVm = context.read<SyncViewModel>();
       // D25: Recover stale PROCESSING sync ops on startup (never resets FAILED)
-      context.read<SyncViewModel>().recoverStaleOnStartup();
+      syncVm.recoverStaleOnStartup();
+      _notifSub = syncVm.notificationEvents.listen((event) {
+        if (!mounted) return;
+        final messenger = ScaffoldMessenger.maybeOf(context);
+        if (messenger == null) return;
+        messenger.hideCurrentSnackBar();
+        messenger.showSnackBar(
+          SnackBar(
+            behavior: SnackBarBehavior.floating,
+            backgroundColor: event.isWarning
+                ? AppColors.warningOrange
+                : AppColors.primaryBlue,
+            content: Text('${event.title}: ${event.body}'),
+            duration: const Duration(seconds: 3),
+          ),
+        );
+      });
     });
+  }
+
+  @override
+  void dispose() {
+    _notifSub?.cancel();
+    super.dispose();
   }
 
   void _syncWorkspaceBindings(String? workspaceId) {

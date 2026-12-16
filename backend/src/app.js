@@ -8,15 +8,19 @@ import { initSchema } from './db/schema.js';
 import { seedDatabase } from './db/seed.js';
 import { DomainError } from './domain/quantityMath.js';
 import { registerAuthRoutes } from './routes/authRoutes.js';
-import { registerWorkspaceRoutes } from './routes/workspaceRoutes.js';
+import {
+  registerAdminWorkspaceRoutes,
+  registerUserWorkspaceRoutes,
+  registerWorkspaceRoutes,
+} from './routes/workspaceRoutes.js';
 import { registerCatalogRoutes } from './routes/catalogRoutes.js';
 import { registerInventoryRoutes } from './routes/inventoryRoutes.js';
 import { registerSyncRoutes } from './routes/syncRoutes.js';
 import { registerReportRoutes } from './routes/reportRoutes.js';
 import { registerUploadRoutes } from './routes/uploadRoutes.js';
 
-export async function buildApp(envOverrides = {}) {
-  const env = loadEnv(envOverrides);
+async function buildServiceApp(serviceRole, envOverrides = {}) {
+  const env = loadEnv({ ...envOverrides, serviceRole });
   const db = openDatabase(env.dbPath);
   initSchema(db);
   if (env.seedDemo) {
@@ -50,6 +54,7 @@ export async function buildApp(envOverrides = {}) {
     reply.header('X-Content-Type-Options', 'nosniff');
     reply.header('X-Frame-Options', 'DENY');
     reply.header('Referrer-Policy', 'strict-origin-when-cross-origin');
+    reply.header('X-Smart-Inventory-Service', serviceRole);
     return payload;
   });
 
@@ -86,9 +91,26 @@ export async function buildApp(envOverrides = {}) {
     });
   });
 
+  const serviceName =
+    serviceRole === 'admin'
+      ? 'smart-inventory-admin-backend'
+      : serviceRole === 'user'
+        ? 'smart-inventory-user-backend'
+        : 'smart-inventory-backend';
+
+  const architectureRole =
+    serviceRole === 'admin'
+      ? 'ADMIN_BACKEND'
+      : serviceRole === 'user'
+        ? 'USER_BACKEND'
+        : 'COMBINED_TEST_COMPAT';
+
   app.get('/api/v1/health', async () => ({
     status: 'ok',
-    service: 'smart-inventory-backend',
+    service: serviceName,
+    architecture: 'ARCHITECTURE_A',
+    architectureRole,
+    authAudience: env.jwtAudience,
     timestamp: new Date().toISOString(),
     confirmedPolicy: CONFIRMED_POLICY,
     provisionalTier2Governance: PROVISIONAL_TIER2_POLICY.GOVERNANCE_STATUS,
@@ -96,12 +118,36 @@ export async function buildApp(envOverrides = {}) {
 
   const deps = { db, env };
   registerAuthRoutes(app, deps);
-  registerWorkspaceRoutes(app, deps);
-  registerCatalogRoutes(app, deps);
-  registerInventoryRoutes(app, deps);
-  registerSyncRoutes(app, deps);
-  registerReportRoutes(app, deps);
-  registerUploadRoutes(app, deps);
+
+  if (serviceRole === 'user') {
+    // Architecture A User Backend (Flutter Mobile):
+    // Mounts operational, catalog, offline-sync, and user workspace/notification APIs.
+    // Explicitly EXCLUDES Admin-only governance REST endpoints (status, members, custom-roles, audit-logs, /admin/*).
+    registerUserWorkspaceRoutes(app, deps);
+    registerCatalogRoutes(app, deps);
+    registerInventoryRoutes(app, deps);
+    registerSyncRoutes(app, deps);
+    registerReportRoutes(app, deps);
+    registerUploadRoutes(app, deps);
+  } else if (serviceRole === 'admin') {
+    // Architecture A Independent Admin Backend (React Web Admin):
+    // Mounts isolated Admin auth/governance endpoints + catalog/inventory/reporting oversight.
+    // Explicitly EXCLUDES mobile offline-sync endpoints (/sync/pull, /sync/mutations).
+    registerUserWorkspaceRoutes(app, deps);
+    registerAdminWorkspaceRoutes(app, deps);
+    registerCatalogRoutes(app, deps);
+    registerInventoryRoutes(app, deps);
+    registerReportRoutes(app, deps);
+    registerUploadRoutes(app, deps);
+  } else {
+    // Backwards-compatible combined instance for legacy unit tests
+    registerWorkspaceRoutes(app, deps);
+    registerCatalogRoutes(app, deps);
+    registerInventoryRoutes(app, deps);
+    registerSyncRoutes(app, deps);
+    registerReportRoutes(app, deps);
+    registerUploadRoutes(app, deps);
+  }
 
   app.addHook('onClose', async () => {
     try {
@@ -114,4 +160,31 @@ export async function buildApp(envOverrides = {}) {
   app.decorate('db', db);
   app.decorate('env', env);
   return app;
+}
+
+/**
+ * Architecture A — User Backend (Flutter Mobile, default port 4000).
+ * Excludes Admin-only governance REST APIs and enforces `smart-inventory-user` JWT realm.
+ */
+export async function buildUserApp(envOverrides = {}) {
+  return buildServiceApp('user', envOverrides);
+}
+
+/**
+ * Architecture A — Independent Admin Backend (React Web Admin, default port 4001).
+ * Enforces `smart-inventory-admin` JWT realm, distinct signing secret, Admin login gate,
+ * and mounts governance/audit APIs while excluding mobile offline-sync routes.
+ */
+export async function buildAdminApp(envOverrides = {}) {
+  return buildServiceApp('admin', envOverrides);
+}
+
+/**
+ * Combined test-compatibility builder (retains all routes in one Fastify instance
+ * when `serviceRole` is not explicitly specified). Production/local servers use
+ * `buildUserApp` (src/server.js) and `buildAdminApp` (src/adminServer.js).
+ */
+export async function buildApp(envOverrides = {}) {
+  const role = envOverrides.serviceRole ?? 'combined';
+  return buildServiceApp(role, envOverrides);
 }

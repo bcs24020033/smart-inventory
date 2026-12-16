@@ -456,8 +456,31 @@ class _WorkspaceOverviewTab extends StatelessWidget {
                         SnackBar(
                           content: Text(
                             base64Photo != null && base64Photo.isNotEmpty
-                                ? 'Photo captured (${base64Photo.length} base64 chars).'
+                                ? 'Camera photo captured (${base64Photo.length} base64 chars).'
                                 : 'Camera unavailable or capture cancelled on this device.',
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+                  GlassButton(
+                    label: 'Pick Gallery',
+                    icon: Icons.photo_library_outlined,
+                    isPrimary: false,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 8,
+                    ),
+                    onPressed: () async {
+                      final base64Photo = await deviceFeatures
+                          .pickPhotoFromGalleryBase64();
+                      if (!context.mounted) return;
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(
+                          content: Text(
+                            base64Photo != null && base64Photo.isNotEmpty
+                                ? 'Gallery photo selected (${base64Photo.length} base64 chars).'
+                                : 'Gallery unavailable or selection cancelled on this device.',
                           ),
                         ),
                       );

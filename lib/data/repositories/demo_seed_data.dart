@@ -148,6 +148,8 @@ abstract class DemoSeedData {
         warehouseId: 'wh_central',
         name: 'Cold Room A1',
         code: 'CEN-A1',
+        latitude: 30.2672,
+        longitude: -97.7431,
       ),
       StorageLocationItem(
         id: 'loc_b2',
@@ -155,6 +157,8 @@ abstract class DemoSeedData {
         warehouseId: 'wh_central',
         name: 'Dry Rack B2',
         code: 'CEN-B2',
+        latitude: 30.2685,
+        longitude: -97.7419,
       ),
       StorageLocationItem(
         id: 'loc_e1',
@@ -162,6 +166,8 @@ abstract class DemoSeedData {
         warehouseId: 'wh_east',
         name: 'East Staging E1',
         code: 'EST-E1',
+        latitude: 30.2748,
+        longitude: -97.7315,
       ),
       StorageLocationItem(
         id: 'loc_arc1',
@@ -169,6 +175,8 @@ abstract class DemoSeedData {
         warehouseId: 'wh_legacy',
         name: 'Archive Bay 01',
         code: 'ARC-01',
+        latitude: 30.2500,
+        longitude: -97.7500,
       ),
     ];
 

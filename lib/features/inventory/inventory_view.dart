@@ -4,6 +4,7 @@ library;
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../../core/domain/lifecycle_models.dart';
 import '../../core/theme/app_spacing.dart';
 import '../../models/domain_entities.dart';
 import '../../viewmodels/auth_workspace_viewmodel.dart';
@@ -14,6 +15,7 @@ import '../../views/components/glass_card.dart';
 import '../../views/components/glass_ui_kit.dart';
 import '../../views/components/status_chip.dart';
 import 'catalog_form_sheets.dart';
+import 'facility_locator_sheet.dart';
 import 'product_detail_sheet.dart';
 
 class InventoryView extends StatefulWidget {
@@ -55,13 +57,21 @@ class _InventoryViewState extends State<InventoryView> {
             title: 'Products & Inventory',
             subtitle:
                 '${invVm.allProducts.length} SKUs • ${invVm.warehouses.length} Warehouses • ${invVm.locations.length} Locations',
-            trailing: readOnly
-                ? const StatusChip(
+            trailing: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                IconButton(
+                  tooltip: 'GPS Facility Map',
+                  icon: const Icon(Icons.map_outlined),
+                  onPressed: () => showFacilityLocatorSheet(context),
+                ),
+                if (readOnly)
+                  const StatusChip(
                     label: 'Read-Only',
                     type: StatusChipType.warning,
                   )
-                : canManageCatalog
-                ? GlassButton(
+                else if (canManageCatalog)
+                  GlassButton(
                     label: 'Add SKU',
                     icon: Icons.add,
                     padding: const EdgeInsets.symmetric(
@@ -70,10 +80,13 @@ class _InventoryViewState extends State<InventoryView> {
                     ),
                     onPressed: () => showCreateProductSheet(context),
                   )
-                : const StatusChip(
+                else
+                  const StatusChip(
                     label: 'View Only',
                     type: StatusChipType.info,
                   ),
+              ],
+            ),
           ),
           if (canManageCatalog) ...[
             const SizedBox(height: AppSpacing.xs),
@@ -160,6 +173,15 @@ class _InventoryViewState extends State<InventoryView> {
                 ),
                 const SizedBox(width: AppSpacing.xs),
                 _FilterPill(
+                  label:
+                      'Expiring / QA (${invVm.productsWithBatchAlerts.length})',
+                  selected:
+                      invVm.filterMode == InventoryFilterMode.expiringSoon,
+                  onTap: () =>
+                      invVm.setFilterMode(InventoryFilterMode.expiringSoon),
+                ),
+                const SizedBox(width: AppSpacing.xs),
+                _FilterPill(
                   label: 'Batch Tracked',
                   selected:
                       invVm.filterMode == InventoryFilterMode.batchTracked,
@@ -227,6 +249,14 @@ class _InventoryViewState extends State<InventoryView> {
               final activePacks = product.packagingConfigs
                   .where((p) => p.isActive)
                   .length;
+              final urgentBatch = invVm.mostUrgentAlertBatch(product.id);
+              final nowUtc = DateTime.now().toUtc();
+              final urgentExpired = urgentBatch?.isExpired(nowUtc) ?? false;
+              final urgentQuarantined =
+                  urgentBatch?.status == PhysicalBatchStatus.quarantined;
+              final urgentDaysLeft = urgentBatch?.expiryDate != null
+                  ? urgentBatch!.expiryDate!.toUtc().difference(nowUtc).inDays
+                  : null;
 
               return Padding(
                 padding: const EdgeInsets.only(bottom: AppSpacing.sm),
@@ -305,6 +335,26 @@ class _InventoryViewState extends State<InventoryView> {
                               label: 'Low Stock',
                               type: StatusChipType.warning,
                               icon: Icons.warning_amber_rounded,
+                            ),
+                          if (urgentBatch != null)
+                            StatusChip(
+                              label: urgentExpired
+                                  ? 'Expired Lot'
+                                  : urgentQuarantined
+                                  ? 'Quarantined'
+                                  : urgentDaysLeft != null && urgentDaysLeft <= 0
+                                  ? 'Expires Today'
+                                  : 'Exp in ${urgentDaysLeft ?? 0}d',
+                              type:
+                                  urgentExpired ||
+                                      urgentQuarantined ||
+                                      (urgentDaysLeft != null &&
+                                          urgentDaysLeft <= 7)
+                                  ? StatusChipType.danger
+                                  : StatusChipType.warning,
+                              icon: urgentQuarantined
+                                  ? Icons.gpp_bad_outlined
+                                  : Icons.event_busy_outlined,
                             ),
                           StatusChip(
                             label: '$balCount Location Row(s)',

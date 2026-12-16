@@ -10,7 +10,7 @@ import {
 } from '../security/rbac.js';
 import { cloneRow, cloneRows, withTransaction } from '../db/connection.js';
 
-export function registerWorkspaceRoutes(app, { db, env }) {
+export function registerUserWorkspaceRoutes(app, { db, env }) {
   app.get('/api/v1/workspaces', async (request, reply) => {
     const user = authenticateRequest(request, db, env);
     const rows = cloneRows(
@@ -63,6 +63,92 @@ export function registerWorkspaceRoutes(app, { db, env }) {
 
     const workspace = cloneRow(db.prepare('SELECT * FROM workspaces WHERE id = ?').get(wsId));
     return reply.code(201).send({ workspace });
+  });
+
+  // Notifications + per-user read receipt (D03) — available on both User and Admin Backends
+  app.get('/api/v1/notifications', async (request, reply) => {
+    const ctx = resolveWorkspaceContext(request, db, env, { requireActive: false });
+    const rows = cloneRows(
+      db
+        .prepare(`
+          SELECT n.*,
+                 CASE WHEN nr.user_id IS NOT NULL THEN 1 ELSE 0 END AS is_read,
+                 nr.read_at
+          FROM notifications n
+          LEFT JOIN notification_reads nr
+            ON nr.notification_id = n.id AND nr.user_id = ?
+          WHERE n.workspace_id = ?
+          ORDER BY n.created_at DESC
+          LIMIT 100
+        `)
+        .all(ctx.user.id, ctx.workspace.id),
+    ).map((n) => ({ ...n, isRead: Boolean(n.is_read) }));
+    return reply.send({ notifications: rows });
+  });
+
+  app.post('/api/v1/notifications/:notificationId/read', async (request, reply) => {
+    const ctx = resolveWorkspaceContext(request, db, env, { requireActive: false });
+    const notif = cloneRow(
+      db
+        .prepare('SELECT id FROM notifications WHERE id = ? AND workspace_id = ?')
+        .get(request.params.notificationId, ctx.workspace.id),
+    );
+    if (!notif) {
+      throw new DomainError(404, 'NOTIFICATION_NOT_FOUND', 'Notification not found in this workspace.');
+    }
+    db.prepare(`
+      INSERT OR IGNORE INTO notification_reads (notification_id, user_id, read_at)
+      VALUES (?, ?, ?)
+    `).run(notif.id, ctx.user.id, new Date().toISOString());
+    return reply.send({ ok: true, notificationId: notif.id });
+  });
+}
+
+export function registerAdminWorkspaceRoutes(app, { db, env }) {
+  // Architecture A: Dedicated Admin Governance Overview endpoint (OWNER / ADMIN / audit:read)
+  app.get('/api/v1/admin/overview', async (request, reply) => {
+    const ctx = resolveWorkspaceContext(request, db, env, {
+      requireActive: false,
+      permission: 'audit:read',
+    });
+    const wsId = ctx.workspace.id;
+    const activeMembers = Number(
+      db
+        .prepare(`SELECT COUNT(*) AS cnt FROM workspace_memberships WHERE workspace_id = ? AND status = 'ACTIVE'`)
+        .get(wsId).cnt,
+    );
+    const revokedMembers = Number(
+      db
+        .prepare(`SELECT COUNT(*) AS cnt FROM workspace_memberships WHERE workspace_id = ? AND status = 'REVOKED'`)
+        .get(wsId).cnt,
+    );
+    const customRoleCount = Number(
+      db
+        .prepare('SELECT COUNT(*) AS cnt FROM custom_roles WHERE workspace_id = ?')
+        .get(wsId).cnt,
+    );
+    const auditLogCount = Number(
+      db
+        .prepare('SELECT COUNT(*) AS cnt FROM audit_logs WHERE workspace_id = ?')
+        .get(wsId).cnt,
+    );
+    return reply.send({
+      serviceRole: env.serviceRole,
+      architecture: 'ARCHITECTURE_A',
+      workspace: {
+        id: ctx.workspace.id,
+        name: ctx.workspace.name,
+        status: ctx.workspace.status,
+        version: ctx.workspace.version,
+      },
+      governance: {
+        activeMembers,
+        revokedMembers,
+        customRoleCount,
+        auditLogCount,
+      },
+      provisionalTier2Governance: PROVISIONAL_TIER2_POLICY.GOVERNANCE_STATUS,
+    });
   });
 
   app.patch('/api/v1/workspaces/:workspaceId/status', async (request, reply) => {
@@ -367,42 +453,9 @@ export function registerWorkspaceRoutes(app, { db, env }) {
     );
     return reply.send({ auditLogs: logs });
   });
+}
 
-  // Notifications + per-user read receipt (D03)
-  app.get('/api/v1/notifications', async (request, reply) => {
-    const ctx = resolveWorkspaceContext(request, db, env, { requireActive: false });
-    const rows = cloneRows(
-      db
-        .prepare(`
-          SELECT n.*,
-                 CASE WHEN nr.user_id IS NOT NULL THEN 1 ELSE 0 END AS is_read,
-                 nr.read_at
-          FROM notifications n
-          LEFT JOIN notification_reads nr
-            ON nr.notification_id = n.id AND nr.user_id = ?
-          WHERE n.workspace_id = ?
-          ORDER BY n.created_at DESC
-          LIMIT 100
-        `)
-        .all(ctx.user.id, ctx.workspace.id),
-    ).map((n) => ({ ...n, isRead: Boolean(n.is_read) }));
-    return reply.send({ notifications: rows });
-  });
-
-  app.post('/api/v1/notifications/:notificationId/read', async (request, reply) => {
-    const ctx = resolveWorkspaceContext(request, db, env, { requireActive: false });
-    const notif = cloneRow(
-      db
-        .prepare('SELECT id FROM notifications WHERE id = ? AND workspace_id = ?')
-        .get(request.params.notificationId, ctx.workspace.id),
-    );
-    if (!notif) {
-      throw new DomainError(404, 'NOTIFICATION_NOT_FOUND', 'Notification not found in this workspace.');
-    }
-    db.prepare(`
-      INSERT OR IGNORE INTO notification_reads (notification_id, user_id, read_at)
-      VALUES (?, ?, ?)
-    `).run(notif.id, ctx.user.id, new Date().toISOString());
-    return reply.send({ ok: true, notificationId: notif.id });
-  });
+export function registerWorkspaceRoutes(app, deps) {
+  registerUserWorkspaceRoutes(app, deps);
+  registerAdminWorkspaceRoutes(app, deps);
 }

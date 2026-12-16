@@ -136,6 +136,13 @@ export function registerReportRoutes(app, { db, env }) {
       });
     }
 
+    if (rawType === 'audit' && env.serviceRole === 'user') {
+      return reply.code(403).send({
+        error: 'ADMIN_BACKEND_REQUIRED',
+        message: 'Audit log CSV export is served exclusively by the Independent Admin Backend.',
+      });
+    }
+
     const permission = rawType === 'audit' ? 'audit:read' : 'reports:read';
     const ctx = resolveWorkspaceContext(request, db, env, { requireActive: false, permission });
     const wsId = ctx.workspace.id;

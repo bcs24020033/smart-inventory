@@ -2,8 +2,9 @@ import React, { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from '../App';
-import { apiClient } from '../api/client';
+import { API_BASE_URL, apiClient } from '../api/client';
 import { AdminGovernancePage } from '../pages/AdminGovernancePage';
+import { DashboardPage } from '../pages/DashboardPage';
 
 describe('SEC-02 Web Admin In-Memory Token Storage Hardening', () => {
   let container: HTMLDivElement;
@@ -214,5 +215,65 @@ describe('SEC-02 Web Admin In-Memory Token Storage Hardening', () => {
     expect((init?.headers as Record<string, string>)?.Authorization).toBe('Bearer bearer-only-token');
 
     apiClient.configure({ accessToken: null, refreshToken: null, workspaceId: null });
+  });
+
+  it('Architecture A: Web Admin defaults to Independent Admin Backend on port 4001', () => {
+    expect(API_BASE_URL).toBe('http://localhost:4001/api/v1');
+  });
+
+  it('DashboardPage distinguishes EXPIRED vs EXPIRING IN Xd urgency badges', async () => {
+    const todayMs = Date.parse(`${new Date().toISOString().slice(0, 10)}T00:00:00Z`);
+    const expiredDate = new Date(todayMs - 5 * 86_400_000).toISOString().slice(0, 10);
+    const soonDate = new Date(todayMs + 4 * 86_400_000).toISOString().slice(0, 10);
+
+    const root = createRoot(container);
+    await act(async () => {
+      root.render(
+        <DashboardPage
+          loading={false}
+          onRefresh={() => {}}
+          report={{
+            kpis: {
+              totalProducts: 2,
+              totalWarehouses: 1,
+              totalLocations: 1,
+              totalMembers: 2,
+              totalOnHandScaled: 20_000_000,
+              totalReservedScaled: 0,
+              lowStockCount: 0,
+              expiringBatchCount: 2,
+              quarantinedBatchCount: 0,
+              pendingDisposals: 0,
+              activeTransfers: 0,
+            },
+            lowStockItems: [],
+            quarantinedBatches: [],
+            expiringBatches: [
+              {
+                id: 'b_exp',
+                batch_number: 'LOT-OLD',
+                expiry_date: expiredDate,
+                product_name: 'Cold Vial',
+              },
+              {
+                id: 'b_soon',
+                batch_number: 'LOT-SOON',
+                expiry_date: soonDate,
+                product_name: 'Cold Vial',
+              },
+            ],
+            movementBreakdown: [],
+            categoryStock: [],
+          }}
+        />,
+      );
+    });
+
+    expect(container.textContent).toContain('EXPIRED (5d overdue)');
+    expect(container.textContent).toContain('EXPIRING IN 4d');
+
+    await act(async () => {
+      root.unmount();
+    });
   });
 });

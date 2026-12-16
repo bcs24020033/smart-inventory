@@ -96,7 +96,7 @@ export function LoginPage({
 
         <GlassCard
           title={mode === 'login' ? 'Sign in to Smart Inventory' : 'Create Your Smart Inventory Account'}
-          subtitle={`Live REST API: ${API_BASE_URL}`}
+          subtitle={`Independent Admin Backend (Architecture A): ${API_BASE_URL}`}
         >
           <div style={{ display: 'flex', gap: 8, marginBottom: 16 }} role="tablist" aria-label="Authentication Mode">
             <button
@@ -234,9 +234,9 @@ export function LoginPage({
               <div><strong>OWNER:</strong> owner@smartinventory.app</div>
               <div><strong>ADMIN:</strong> admin@smartinventory.app</div>
               <div><strong>MANAGER:</strong> manager@smartinventory.app</div>
-              <div><strong>STAFF:</strong> staff@smartinventory.app</div>
+              <div><strong>STAFF (Mobile User Backend :4000):</strong> staff@smartinventory.app</div>
               <div style={{ color: 'var(--text-muted)', marginTop: 4 }}>
-                See <code>docs/final_project_completion/DEMONSTRATION_GUIDE.md</code> or <code>backend/src/db/seed.js</code> locally.
+                See <code>docs/final_handover/DEMONSTRATION_GUIDE.md</code> or <code>backend/src/db/seed.js</code> locally.
               </div>
             </div>
           </GlassCard>

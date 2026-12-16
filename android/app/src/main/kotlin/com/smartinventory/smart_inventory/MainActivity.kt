@@ -8,12 +8,15 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.location.Location
 import android.location.LocationManager
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
+import android.net.Uri
 import android.os.Build
+import android.os.CancellationSignal
 import android.os.Handler
 import android.os.Looper
 import android.provider.MediaStore
@@ -26,6 +29,7 @@ import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodChannel
 import java.io.ByteArrayOutputStream
+import kotlin.math.max
 
 class MainActivity : FlutterActivity() {
     companion object {
@@ -35,9 +39,12 @@ class MainActivity : FlutterActivity() {
         private const val REQ_CAMERA = 4001
         private const val REQ_LOCATION = 4002
         private const val REQ_NOTIF = 4003
+        private const val REQ_GALLERY = 4004
+        private const val MAX_IMAGE_DIM = 1024
     }
 
     private var pendingCameraResult: MethodChannel.Result? = null
+    private var pendingGalleryResult: MethodChannel.Result? = null
     private var pendingLocationResult: MethodChannel.Result? = null
     private val mainHandler = Handler(Looper.getMainLooper())
     private var activeNetworkCallback: ConnectivityManager.NetworkCallback? = null
@@ -59,6 +66,7 @@ class MainActivity : FlutterActivity() {
                         result.success(showLocalNotification(title, body))
                     }
                     "capturePhotoBase64" -> handleCameraCapture(result)
+                    "pickImageFromGalleryBase64" -> handleGalleryPick(result)
                     else -> result.notImplemented()
                 }
             }
@@ -164,29 +172,77 @@ class MainActivity : FlutterActivity() {
             )
             return
         }
-        deliverLastKnownLocation(result)
+        deliverCurrentOrLastLocation(result)
     }
 
+    private fun locationToMap(loc: Location): Map<String, Any> = mapOf(
+        "latitude" to loc.latitude,
+        "longitude" to loc.longitude,
+        "provider" to (loc.provider ?: "android")
+    )
+
     @Suppress("MissingPermission")
-    private fun deliverLastKnownLocation(result: MethodChannel.Result) {
+    private fun deliverCurrentOrLastLocation(result: MethodChannel.Result) {
         try {
             val lm = getSystemService(Context.LOCATION_SERVICE) as LocationManager
             val providers = lm.getProviders(true)
-            var best: Location? = null
+            var bestLast: Location? = null
             for (provider in providers) {
                 val loc = lm.getLastKnownLocation(provider) ?: continue
-                if (best == null || loc.accuracy < best.accuracy) {
-                    best = loc
+                if (bestLast == null || loc.time > bestLast.time) {
+                    bestLast = loc
                 }
             }
-            if (best != null) {
-                result.success(
-                    mapOf(
-                        "latitude" to best.latitude,
-                        "longitude" to best.longitude,
-                        "provider" to (best.provider ?: "android")
-                    )
-                )
+
+            // If we have a recent (< 2 min) fix, return it immediately for crisp UX.
+            val nowMs = System.currentTimeMillis()
+            val ageMs = if (bestLast != null) nowMs - bestLast.time else Long.MAX_VALUE
+            if (bestLast != null && ageMs >= 0L && ageMs <= 120_000L) {
+                result.success(locationToMap(bestLast))
+                return
+            }
+
+            // On API 30+, request an active single fix (works with emulator `adb emu geo fix` & real GPS).
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                val preferredProvider = when {
+                    lm.isProviderEnabled(LocationManager.GPS_PROVIDER) -> LocationManager.GPS_PROVIDER
+                    lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER) -> LocationManager.NETWORK_PROVIDER
+                    providers.isNotEmpty() -> providers.first()
+                    else -> null
+                }
+                if (preferredProvider != null) {
+                    val cancelSignal = CancellationSignal()
+                    var replied = false
+                    val timeoutRunnable = Runnable {
+                        if (!replied) {
+                            replied = true
+                            cancelSignal.cancel()
+                            if (bestLast != null) {
+                                result.success(locationToMap(bestLast))
+                            } else {
+                                result.success(null)
+                            }
+                        }
+                    }
+                    mainHandler.postDelayed(timeoutRunnable, 4000L)
+                    lm.getCurrentLocation(preferredProvider, cancelSignal, mainExecutor) { freshLoc ->
+                        mainHandler.removeCallbacks(timeoutRunnable)
+                        if (!replied) {
+                            replied = true
+                            val chosen = freshLoc ?: bestLast
+                            if (chosen != null) {
+                                result.success(locationToMap(chosen))
+                            } else {
+                                result.success(null)
+                            }
+                        }
+                    }
+                    return
+                }
+            }
+
+            if (bestLast != null) {
+                result.success(locationToMap(bestLast))
             } else {
                 result.success(null)
             }
@@ -229,6 +285,7 @@ class MainActivity : FlutterActivity() {
             .setSmallIcon(android.R.drawable.ic_dialog_info)
             .setContentTitle(title)
             .setContentText(body)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
             .setPriority(NotificationCompat.PRIORITY_DEFAULT)
             .setAutoCancel(true)
             .build()
@@ -261,6 +318,62 @@ class MainActivity : FlutterActivity() {
     }
 
     @Suppress("DEPRECATION")
+    private fun handleGalleryPick(result: MethodChannel.Result) {
+        val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            Intent(MediaStore.ACTION_PICK_IMAGES).apply {
+                type = "image/*"
+            }
+        } else {
+            Intent(Intent.ACTION_GET_CONTENT).apply {
+                type = "image/*"
+                addCategory(Intent.CATEGORY_OPENABLE)
+            }
+        }
+        val chooser = if (intent.resolveActivity(packageManager) != null) {
+            intent
+        } else {
+            Intent(Intent.ACTION_GET_CONTENT).apply {
+                type = "image/*"
+                addCategory(Intent.CATEGORY_OPENABLE)
+            }
+        }
+        if (chooser.resolveActivity(packageManager) == null) {
+            result.success(null)
+            return
+        }
+        pendingGalleryResult = result
+        startActivityForResult(chooser, REQ_GALLERY)
+    }
+
+    private fun decodeScaledJpegBase64(uri: Uri): String? {
+        return try {
+            val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            contentResolver.openInputStream(uri)?.use { stream ->
+                BitmapFactory.decodeStream(stream, null, boundsOpts)
+            }
+            val origW = boundsOpts.outWidth
+            val origH = boundsOpts.outHeight
+            if (origW <= 0 || origH <= 0) return null
+
+            var sampleSize = 1
+            while (max(origW / sampleSize, origH / sampleSize) > MAX_IMAGE_DIM) {
+                sampleSize *= 2
+            }
+            val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+            val bitmap = contentResolver.openInputStream(uri)?.use { stream ->
+                BitmapFactory.decodeStream(stream, null, decodeOpts)
+            } ?: return null
+
+            val out = ByteArrayOutputStream()
+            bitmap.compress(Bitmap.CompressFormat.JPEG, 85, out)
+            bitmap.recycle()
+            Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    @Suppress("DEPRECATION")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode == REQ_CAMERA && pendingCameraResult != null) {
@@ -272,6 +385,19 @@ class MainActivity : FlutterActivity() {
                     val stream = ByteArrayOutputStream()
                     bitmap.compress(Bitmap.CompressFormat.JPEG, 85, stream)
                     cb?.success(Base64.encodeToString(stream.toByteArray(), Base64.NO_WRAP))
+                    return
+                }
+            }
+            cb?.success(null)
+            return
+        }
+        if (requestCode == REQ_GALLERY && pendingGalleryResult != null) {
+            val cb = pendingGalleryResult
+            pendingGalleryResult = null
+            if (resultCode == Activity.RESULT_OK) {
+                val uri = data?.data
+                if (uri != null) {
+                    cb?.success(decodeScaledJpegBase64(uri))
                     return
                 }
             }
@@ -291,7 +417,7 @@ class MainActivity : FlutterActivity() {
                 pendingLocationResult = null
                 if (cb != null) {
                     if (grantResults.any { it == PackageManager.PERMISSION_GRANTED }) {
-                        deliverLastKnownLocation(cb)
+                        deliverCurrentOrLastLocation(cb)
                     } else {
                         cb.success(null)
                     }

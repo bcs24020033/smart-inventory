@@ -1,8 +1,10 @@
 import type { AuthSession } from './types';
 
+const viteEnv = (import.meta as unknown as { env?: Record<string, string> }).env;
 export const API_BASE_URL =
-  (import.meta as unknown as { env?: Record<string, string> }).env?.VITE_API_BASE_URL ||
-  'http://localhost:4000/api/v1';
+  viteEnv?.VITE_ADMIN_API_BASE_URL ||
+  viteEnv?.VITE_API_BASE_URL ||
+  'http://localhost:4001/api/v1';
 
 export class ApiError extends Error {
   status: number;
