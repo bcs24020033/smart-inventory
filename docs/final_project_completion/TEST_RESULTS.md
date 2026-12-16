@@ -14,7 +14,7 @@
 | Cross-Platform Live E2E (Auth/Register/Guest) | `node .../scratch/final_completion_auth_guest_e2e.mjs` | **4** | 0 | 0 | `1.89s` | **PASS** |
 | **Total Automated Assertions/Cases** | **All Suites Combined** | **119** | **0** | **1*** | — | **PASS** |
 
-*\*1 skipped test is the intentionally governance-gated F2.2 Drift database test (`lib/services/database_service.dart` remains held pending Owner Gate 4).*
+*\*1 skipped test is the environment-gated live-backend E2E test (`test/live_e2e_offline_restart_test.dart`), which skips automatically when the `LIVE_E2E_URL` environment variable is unset. It is NOT a Drift database test. (F2.2 Drift remains unimplemented pending Owner Gate 4; see `docs/targeted_remediation/TEST_RESULTS.md` for post-remediation totals.)*
 
 ## 2. Key New Verification Coverage Added During Final Completion
 

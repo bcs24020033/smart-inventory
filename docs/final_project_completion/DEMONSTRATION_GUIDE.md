@@ -30,7 +30,19 @@ cd C:\Users\Ling\StudioProjects\smart_inventory
 adb install -r build\app\outputs\flutter-apk\app-debug.apk
 adb shell am start -n com.smartinventory.smart_inventory/.MainActivity
 ```
-*Note: The default Android emulator API URL is preconfigured to `http://10.0.2.2:4000/api/v1` and can be customized anytime via **Configure Server URL** on the Login screen or Account Settings.*
+
+### Android Network Security & Supported Server URLs (`SEC-05`)
+
+Android's `android/app/src/main/res/xml/network_security_config.xml` enforces `<base-config cleartextTrafficPermitted="false" />` and intentionally restricts cleartext `http://` **strictly** to loopback and emulator host aliases (`includeSubdomains="false"`):
+
+| Target Environment | Supported Server URL Format | Transport Policy |
+| --- | --- | --- |
+| **Android Emulator** (default) | `http://10.0.2.2:4000/api/v1` | Permitted cleartext alias to host loopback |
+| **Physical Android Device (USB local dev)** | `http://127.0.0.1:4000/api/v1` or `http://localhost:4000/api/v1` after running `adb reverse tcp:4000 tcp:4000` | Permitted loopback cleartext |
+| **Physical Device over LAN / Staging / Production** | `https://<hostname>/api/v1` (TLS-terminated reverse proxy, Gate 5) | **HTTPS required** — cleartext LAN IPs such as `http://192.168.x.x:4000/api/v1` are **blocked by Android** with `CLEARTEXT communication not permitted` |
+
+- Custom URLs can be changed at runtime via **Configure Server URL** on the Login screen or Account Settings (`http://` or `https://` syntax is validated by `SyncViewModel.updateApiBaseUrl`, while Android OS enforces the cleartext restriction above at connection time).
+- **Security Policy:** Do **NOT** weaken `network_security_config.xml` to permit arbitrary LAN cleartext HTTP. Use `adb reverse tcp:4000 tcp:4000` for USB debugging or HTTPS for network-hosted backends.
 
 ## 3. Recommended 5-Minute Live Demo Script
 
