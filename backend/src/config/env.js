@@ -40,6 +40,13 @@ export function loadEnv(overrides = {}) {
       : process.env.SEED_DEMO !== undefined
         ? process.env.SEED_DEMO === 'true'
         : nodeEnv !== 'production';
+  // SEC-03: Disable Guest Demo access & auto-seeding in production unless explicitly enabled
+  const enableGuestDemo =
+    overrides.enableGuestDemo !== undefined
+      ? Boolean(overrides.enableGuestDemo)
+      : process.env.ENABLE_GUEST_DEMO !== undefined
+        ? process.env.ENABLE_GUEST_DEMO === 'true'
+        : nodeEnv !== 'production';
 
   if (nodeEnv === 'production') {
     if (!jwtSecret || jwtSecret === DEFAULT_DEV_JWT_SECRET || jwtSecret.length < 32) {
@@ -65,5 +72,6 @@ export function loadEnv(overrides = {}) {
     corsOrigin,
     nodeEnv,
     seedDemo,
+    enableGuestDemo,
   };
 }

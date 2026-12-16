@@ -3,6 +3,7 @@ import {
   hashPassword,
   verifyPassword,
   signJwt,
+  verifyJwt,
   generateOpaqueToken,
   sha256Hex,
   generateId,
@@ -23,9 +24,21 @@ const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 function issueSessionTokens(db, env, user, { isGuest = false } = {}) {
   const guestFlag = Boolean(isGuest || user.id === GUEST_USER_ID);
+  const sessionId = generateId('rt');
+  const refreshToken = generateOpaqueToken('rft');
+  const now = new Date();
+  const expiresAt = new Date(now.getTime() + env.refreshTokenTtlSeconds * 1000).toISOString();
+  db.prepare(`
+    INSERT INTO refresh_tokens (id, user_id, token_hash, expires_at, revoked_at, created_at)
+    VALUES (?, ?, ?, ?, NULL, ?)
+  `).run(sessionId, user.id, sha256Hex(refreshToken), expiresAt, now.toISOString());
+
+  // SEC-01: Bind JWT sid to persisted refresh_tokens.id for immediate revocation on logout/password change
   const accessToken = signJwt(
     {
       sub: user.id,
+      sid: sessionId,
+      jti: generateId('jti'),
       email: user.email,
       name: user.display_name,
       isGuest: guestFlag,
@@ -33,13 +46,6 @@ function issueSessionTokens(db, env, user, { isGuest = false } = {}) {
     env.jwtSecret,
     env.accessTokenTtlSeconds,
   );
-  const refreshToken = generateOpaqueToken('rft');
-  const now = new Date();
-  const expiresAt = new Date(now.getTime() + env.refreshTokenTtlSeconds * 1000).toISOString();
-  db.prepare(`
-    INSERT INTO refresh_tokens (id, user_id, token_hash, expires_at, revoked_at, created_at)
-    VALUES (?, ?, ?, ?, NULL, ?)
-  `).run(generateId('rt'), user.id, sha256Hex(refreshToken), expiresAt, now.toISOString());
 
   return {
     accessToken,
@@ -211,6 +217,14 @@ export function registerAuthRoutes(app, { db, env }) {
 
   app.post('/api/v1/auth/guest', async (request, reply) => {
     checkLoginRateLimit(`guest:${request.ip}`, 60, 60_000);
+    // SEC-03: Block Guest Demo access and auto-seeding when disabled (default in production)
+    if (!env.enableGuestDemo) {
+      throw new DomainError(
+        403,
+        'GUEST_DISABLED',
+        'Guest Demo Mode is disabled in this environment.',
+      );
+    }
     ensureGuestDemoSeeded(db);
 
     const guestUser = cloneRow(
@@ -242,6 +256,8 @@ export function registerAuthRoutes(app, { db, env }) {
   });
 
   app.post('/api/v1/auth/refresh', async (request, reply) => {
+    // SEC-04: Throttle refresh endpoint against token-guessing storms
+    checkLoginRateLimit(`refresh:${request.ip}`, 30, 60_000);
     const refreshToken = String(request.body?.refreshToken || '').trim();
     if (!refreshToken) {
       throw new DomainError(400, 'MISSING_REFRESH_TOKEN', 'refreshToken is required.');
@@ -260,7 +276,7 @@ export function registerAuthRoutes(app, { db, env }) {
       throw new DomainError(401, 'USER_DISABLED', 'User account is disabled.');
     }
 
-    // Rotate refresh token (revoke old, issue new)
+    // Rotate refresh token (revoke old session & paired access token, issue new)
     db.prepare('UPDATE refresh_tokens SET revoked_at = ? WHERE id = ?').run(
       new Date().toISOString(),
       stored.id,
@@ -280,12 +296,23 @@ export function registerAuthRoutes(app, { db, env }) {
   });
 
   app.post('/api/v1/auth/logout', async (request, reply) => {
+    const now = new Date().toISOString();
     const refreshToken = String(request.body?.refreshToken || '').trim();
     if (refreshToken) {
-      db.prepare('UPDATE refresh_tokens SET revoked_at = ? WHERE token_hash = ?').run(
-        new Date().toISOString(),
-        sha256Hex(refreshToken),
-      );
+      db.prepare(
+        'UPDATE refresh_tokens SET revoked_at = ? WHERE token_hash = ? AND revoked_at IS NULL',
+      ).run(now, sha256Hex(refreshToken));
+    }
+    // SEC-01: Also revoke by Bearer access token sid even when refreshToken is omitted
+    const authHeader = request.headers.authorization || '';
+    if (authHeader.startsWith('Bearer ')) {
+      const token = authHeader.slice(7).trim();
+      const payload = verifyJwt(token, env.jwtSecret);
+      if (payload?.sub && typeof payload?.sid === 'string' && payload.sid.trim()) {
+        db.prepare(
+          'UPDATE refresh_tokens SET revoked_at = ? WHERE id = ? AND user_id = ? AND revoked_at IS NULL',
+        ).run(now, payload.sid, payload.sub);
+      }
     }
     return reply.code(200).send({ ok: true });
   });
@@ -307,6 +334,8 @@ export function registerAuthRoutes(app, { db, env }) {
   app.post('/api/v1/auth/change-password', async (request, reply) => {
     const authUser = authenticateRequest(request, db, env);
     assertNotGuest(authUser);
+    // SEC-04: Throttle password change attempts per user & IP
+    checkLoginRateLimit(`change-pw:${authUser.id}:${request.ip}`, 10, 60_000);
 
     const currentPassword = String(request.body?.currentPassword || '');
     const newPassword = String(request.body?.newPassword || '');

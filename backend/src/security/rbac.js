@@ -84,20 +84,69 @@ export function roleHasPermission(role, permission, customPermissions = []) {
   return Array.isArray(customPermissions) && customPermissions.includes(permission);
 }
 
-// Simple sliding-window in-memory brute-force protection for /auth/login
+// SEC-04: Bounded sliding-window in-memory rate limiter with automatic expiry pruning
+const MAX_RATE_LIMIT_BUCKETS = 10_000;
+const PRUNE_CHECK_INTERVAL = 64;
 const loginAttempts = new Map();
-export function checkLoginRateLimit(key, maxAttempts = 20, windowMs = 60_000) {
-  const now = Date.now();
-  const list = (loginAttempts.get(key) || []).filter((ts) => now - ts < windowMs);
-  if (list.length >= maxAttempts) {
-    throw new DomainError(429, 'RATE_LIMITED', 'Too many login attempts. Retry later.');
+let rateLimitChecksSincePrune = 0;
+
+export function pruneLoginRateLimits(now = Date.now()) {
+  let removed = 0;
+  for (const [key, entry] of loginAttempts.entries()) {
+    const active = entry.timestamps.filter((ts) => now - ts < entry.windowMs);
+    if (active.length === 0) {
+      loginAttempts.delete(key);
+      removed += 1;
+    } else if (active.length !== entry.timestamps.length) {
+      entry.timestamps = active;
+    }
   }
+  return removed;
+}
+
+export function getLoginRateLimitBucketCount() {
+  return loginAttempts.size;
+}
+
+export function checkLoginRateLimit(key, maxAttempts = 20, windowMs = 60_000, now = Date.now()) {
+  rateLimitChecksSincePrune += 1;
+  if (
+    rateLimitChecksSincePrune >= PRUNE_CHECK_INTERVAL ||
+    loginAttempts.size >= MAX_RATE_LIMIT_BUCKETS
+  ) {
+    rateLimitChecksSincePrune = 0;
+    pruneLoginRateLimits(now);
+  }
+
+  const existing = loginAttempts.get(key);
+  const list = existing
+    ? existing.timestamps.filter((ts) => now - ts < windowMs)
+    : [];
+
+  if (list.length >= maxAttempts) {
+    loginAttempts.set(key, { timestamps: list, windowMs });
+    throw new DomainError(429, 'RATE_LIMITED', 'Too many authentication attempts. Retry later.');
+  }
+
+  // Enforce strict upper bound on map cardinality to prevent unbounded memory growth
+  if (!existing && loginAttempts.size >= MAX_RATE_LIMIT_BUCKETS) {
+    const oldestKey = loginAttempts.keys().next().value;
+    if (oldestKey !== undefined) {
+      loginAttempts.delete(oldestKey);
+    }
+  }
+
   list.push(now);
-  loginAttempts.set(key, list);
+  // Refresh insertion order for LRU-like eviction when at capacity
+  if (existing) {
+    loginAttempts.delete(key);
+  }
+  loginAttempts.set(key, { timestamps: list, windowMs });
 }
 
 export function resetLoginRateLimits() {
   loginAttempts.clear();
+  rateLimitChecksSincePrune = 0;
 }
 
 export const GUEST_USER_ID = 'usr_guest_demo';
@@ -128,7 +177,7 @@ export function authenticateRequest(request, db, env) {
   }
   const token = authHeader.slice(7).trim();
   const payload = verifyJwt(token, env.jwtSecret);
-  if (!payload || !payload.sub) {
+  if (!payload || !payload.sub || typeof payload.sid !== 'string' || !payload.sid.trim()) {
     throw new DomainError(401, 'INVALID_TOKEN', 'Access token is invalid or expired.');
   }
   const user = cloneRow(
@@ -139,8 +188,27 @@ export function authenticateRequest(request, db, env) {
   if (!user || !user.is_active) {
     throw new DomainError(401, 'USER_DISABLED', 'User account is disabled or missing.');
   }
+  // SEC-01: Verify live SQLite session binding (refresh_tokens.id) without altering schema.js.
+  // Immediately rejects access tokens revoked via /auth/logout, /auth/change-password, or /auth/refresh rotation.
+  const sessionRow = cloneRow(
+    db
+      .prepare('SELECT id, revoked_at, expires_at FROM refresh_tokens WHERE id = ? AND user_id = ?')
+      .get(payload.sid, user.id),
+  );
+  if (
+    !sessionRow ||
+    sessionRow.revoked_at !== null ||
+    new Date(sessionRow.expires_at).getTime() <= Date.now()
+  ) {
+    throw new DomainError(
+      401,
+      'TOKEN_REVOKED',
+      'Access token session has been revoked or expired. Please sign in again.',
+    );
+  }
   return {
     ...user,
+    sessionId: payload.sid,
     isGuest: Boolean(payload.isGuest || user.id === GUEST_USER_ID),
   };
 }
