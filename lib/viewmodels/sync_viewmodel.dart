@@ -12,6 +12,7 @@ import 'package:flutter/foundation.dart';
 import '../core/domain/lifecycle_models.dart';
 import '../core/domain/sync_queue_scheduler.dart';
 import '../data/repositories/inventory_repository_contract.dart';
+import '../services/csv_export_service.dart';
 import '../services/device_features_service.dart';
 import '../services/http_rest_api_service.dart';
 import '../services/offline_sync_engine.dart';
@@ -295,5 +296,30 @@ class SyncViewModel extends ChangeNotifier {
         'Cleaned up $removed acknowledged/cancelled operation(s) (D26).';
     await refresh();
     return removed;
+  }
+
+  /// Exports workspace-scoped CSV (`balances`, `transactions`, or `audit`)
+  /// using the live backend `/reports/export` when online or a sanitized local
+  /// read-only snapshot when offline (DEF-04).
+  Future<CsvExportResult> exportWorkspaceCsv({
+    required CsvExportType type,
+    required bool allowAuditExport,
+  }) async {
+    final wsId = _workspaceId;
+    if (wsId == null) {
+      throw StateError('No active workspace selected.');
+    }
+    final result = await CsvExportService.exportWorkspaceCsv(
+      workspaceId: wsId,
+      type: type,
+      repository: _repository,
+      allowAuditExport: allowAuditExport,
+      httpApi: _httpApi,
+      isOnline: isOnline,
+    );
+    _statusMessage =
+        'Exported ${result.filename} (${result.rowCount} rows, ${result.fromServer ? 'server' : 'local snapshot'}).';
+    notifyListeners();
+    return result;
   }
 }

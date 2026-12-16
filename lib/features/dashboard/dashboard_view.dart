@@ -2,6 +2,7 @@
 library;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
 import '../../core/domain/lifecycle_models.dart';
@@ -9,7 +10,9 @@ import '../../core/domain/rbac_policy.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_spacing.dart';
 import '../../models/domain_entities.dart';
+import '../../services/csv_export_service.dart';
 import '../../viewmodels/auth_workspace_viewmodel.dart';
+import '../../viewmodels/error_formatter.dart';
 import '../../viewmodels/inventory_viewmodel.dart';
 import '../../viewmodels/operations_viewmodel.dart';
 import '../../viewmodels/sync_viewmodel.dart';
@@ -39,6 +42,11 @@ class DashboardView extends StatelessWidget {
     final recentTx = opsVm.transactions.take(5).toList();
     final canApproveDisposal = authVm
         .checkPermission(ConfirmedPermission.disposalApproveAndExecute)
+        .allowed;
+
+    final isGuest = authVm.isGuest;
+    final canExportAudit = authVm
+        .checkPermission(ConfirmedPermission.auditLogRead)
         .allowed;
 
     return RefreshIndicator(
@@ -78,9 +86,15 @@ class DashboardView extends StatelessWidget {
                         runSpacing: AppSpacing.xs,
                         children: [
                           StatusChip(
-                            label: authVm.effectiveRole.name.toUpperCase(),
-                            type: StatusChipType.info,
-                            icon: Icons.badge_outlined,
+                            label: isGuest
+                                ? 'GUEST (READ-ONLY)'
+                                : authVm.effectiveRole.name.toUpperCase(),
+                            type: isGuest
+                                ? StatusChipType.warning
+                                : StatusChipType.info,
+                            icon: isGuest
+                                ? Icons.visibility_outlined
+                                : Icons.badge_outlined,
                           ),
                           StatusChip(
                             label: syncVm.isOnline ? 'Online' : 'Offline Mode',
@@ -96,16 +110,28 @@ class DashboardView extends StatelessWidget {
                     ],
                   ),
                 ),
-                GlassButton(
-                  label: 'Switch',
-                  icon: Icons.swap_horiz_rounded,
-                  isPrimary: false,
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: AppSpacing.md,
-                    vertical: AppSpacing.sm,
+                if (isGuest)
+                  GlassButton(
+                    label: 'Sign In',
+                    icon: Icons.login_rounded,
+                    isPrimary: true,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: AppSpacing.md,
+                      vertical: AppSpacing.sm,
+                    ),
+                    onPressed: authVm.signOut,
+                  )
+                else
+                  GlassButton(
+                    label: 'Switch',
+                    icon: Icons.swap_horiz_rounded,
+                    isPrimary: false,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: AppSpacing.md,
+                      vertical: AppSpacing.sm,
+                    ),
+                    onPressed: authVm.clearActiveWorkspace,
                   ),
-                  onPressed: authVm.clearActiveWorkspace,
-                ),
               ],
             ),
           ),
@@ -203,6 +229,20 @@ class DashboardView extends StatelessWidget {
                   vertical: 10,
                 ),
                 onPressed: () => onNavigateTab(3),
+              ),
+              GlassButton(
+                label: 'Export CSV',
+                icon: Icons.download_outlined,
+                isPrimary: false,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: 10,
+                ),
+                onPressed: () => _showExportCsvSheet(
+                  context,
+                  syncVm: syncVm,
+                  canExportAudit: canExportAudit,
+                ),
               ),
             ],
           ),
@@ -462,5 +502,128 @@ class DashboardView extends StatelessWidget {
         ],
       ),
     );
+  }
+
+  Future<void> _showExportCsvSheet(
+    BuildContext context, {
+    required SyncViewModel syncVm,
+    required bool canExportAudit,
+  }) async {
+    final chosen = await showGlassBottomSheet<CsvExportType>(
+      context: context,
+      builder: (ctx) => Padding(
+        padding: AppSpacing.paddingMd,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              'Export Workspace CSV',
+              style: Theme.of(ctx).textTheme.titleLarge,
+            ),
+            const SizedBox(height: 4),
+            Text(
+              'Read-only CSV report with formula-injection neutralization.',
+              style: Theme.of(ctx).textTheme.bodyMedium,
+            ),
+            const SizedBox(height: AppSpacing.md),
+            ListTile(
+              leading: const Icon(Icons.inventory_2_outlined),
+              title: const Text('Inventory Balances (CSV)'),
+              subtitle: const Text('SKUs, locations, batches, on-hand & available'),
+              onTap: () => Navigator.of(ctx).pop(CsvExportType.balances),
+            ),
+            ListTile(
+              leading: const Icon(Icons.receipt_long_outlined),
+              title: const Text('Stock Transactions (CSV)'),
+              subtitle: const Text('Append-only stock ledger history'),
+              onTap: () => Navigator.of(ctx).pop(CsvExportType.transactions),
+            ),
+            if (canExportAudit)
+              ListTile(
+                leading: const Icon(Icons.verified_user_outlined),
+                title: const Text('Audit Logs (CSV)'),
+                subtitle: const Text('OWNER / ADMIN governance audit trail'),
+                onTap: () => Navigator.of(ctx).pop(CsvExportType.audit),
+              ),
+            const SizedBox(height: AppSpacing.sm),
+          ],
+        ),
+      ),
+    );
+    if (chosen == null || !context.mounted) return;
+
+    try {
+      final result = await syncVm.exportWorkspaceCsv(
+        type: chosen,
+        allowAuditExport: canExportAudit,
+      );
+      if (!context.mounted) return;
+      final previewLines = result.csvContent
+          .split(RegExp(r'\r?\n'))
+          .take(8)
+          .join('\n');
+      await showDialog<void>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: Text('${chosen.displayLabel} Exported'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Source: ${result.fromServer ? 'Live Server API' : 'Local Offline Snapshot'} • ${result.rowCount} row(s)',
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  'Saved to:\n${result.savedFilePath}',
+                  style: Theme.of(ctx).textTheme.labelSmall,
+                ),
+                const SizedBox(height: AppSpacing.sm),
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(8),
+                  decoration: BoxDecoration(
+                    color: Theme.of(ctx).colorScheme.surfaceContainerHighest,
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: SelectableText(
+                    previewLines,
+                    style: const TextStyle(
+                      fontFamily: 'monospace',
+                      fontSize: 11,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () async {
+                await Clipboard.setData(ClipboardData(text: result.csvContent));
+                if (!ctx.mounted) return;
+                Navigator.of(ctx).pop();
+                if (!context.mounted) return;
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(content: Text('Copied ${result.filename} to clipboard.')),
+                );
+              },
+              child: const Text('Copy CSV'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(ctx).pop(),
+              child: const Text('Done'),
+            ),
+          ],
+        ),
+      );
+    } catch (e) {
+      if (!context.mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Export failed: ${formatUserError(e)}')),
+      );
+    }
   }
 }

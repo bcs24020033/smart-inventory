@@ -173,6 +173,13 @@ class _InventoryViewState extends State<InventoryView> {
                   onTap: () =>
                       invVm.setFilterMode(InventoryFilterMode.nonBatched),
                 ),
+                const SizedBox(width: AppSpacing.xs),
+                _FilterPill(
+                  label: 'Archived (${invVm.archivedProducts.length})',
+                  selected: invVm.filterMode == InventoryFilterMode.archived,
+                  onTap: () =>
+                      invVm.setFilterMode(InventoryFilterMode.archived),
+                ),
               ],
             ),
           ),
@@ -265,6 +272,12 @@ class _InventoryViewState extends State<InventoryView> {
                         spacing: AppSpacing.xs,
                         runSpacing: AppSpacing.xs,
                         children: [
+                          if (product.isArchived)
+                            const StatusChip(
+                              label: 'ARCHIVED',
+                              type: StatusChipType.warning,
+                              icon: Icons.archive_outlined,
+                            ),
                           StatusChip(
                             label: product.isBatchTracked
                                 ? 'Batch Tracked'

@@ -12,7 +12,7 @@ import '../data/repositories/inventory_repository_contract.dart';
 import '../models/domain_entities.dart';
 import 'error_formatter.dart';
 
-enum InventoryFilterMode { all, lowStock, batchTracked, nonBatched }
+enum InventoryFilterMode { all, lowStock, batchTracked, nonBatched, archived }
 
 class InventoryViewModel extends ChangeNotifier {
   final IInventoryRepository _repository;
@@ -141,10 +141,14 @@ class InventoryViewModel extends ChangeNotifier {
       );
 
   bool isProductLowStock(ProductItem product) =>
+      !product.isArchived &&
       totalOnHandScaled(product.id) <= product.lowStockThresholdScaled;
 
   List<ProductItem> get lowStockProducts =>
       _products.where(isProductLowStock).toList(growable: false);
+
+  List<ProductItem> get archivedProducts =>
+      _products.where((p) => p.isArchived).toList(growable: false);
 
   List<PhysicalBatchItem> get expiringOrQuarantinedBatches {
     final now = DateTime.now().toUtc();
@@ -173,6 +177,8 @@ class InventoryViewModel extends ChangeNotifier {
           if (!p.isBatchTracked) return false;
         case InventoryFilterMode.nonBatched:
           if (p.isBatchTracked) return false;
+        case InventoryFilterMode.archived:
+          if (!p.isArchived) return false;
       }
       if (q.isNotEmpty) {
         final hay =

@@ -63,6 +63,8 @@ class _ProductDetailContent extends StatelessWidget {
     final batches = invVm.batchesForProduct(product.id);
     final totalScaled = invVm.totalOnHandScaled(product.id);
     final readOnly = authVm.isWorkspaceReadOnly;
+    final canManageCatalog =
+        !readOnly && authVm.effectiveRole.isManagerOrHigher;
     final activePackaging = product.packagingConfigs
         .where((p) => p.isActive)
         .toList();
@@ -102,7 +104,7 @@ class _ProductDetailContent extends StatelessWidget {
                 ],
               ),
             ),
-            if (!readOnly)
+            if (canManageCatalog)
               IconButton(
                 tooltip: 'Edit Product',
                 icon: const Icon(Icons.edit_outlined),
@@ -122,6 +124,12 @@ class _ProductDetailContent extends StatelessWidget {
           spacing: AppSpacing.xs,
           runSpacing: AppSpacing.xs,
           children: [
+            if (product.isArchived)
+              const StatusChip(
+                label: 'ARCHIVED',
+                type: StatusChipType.warning,
+                icon: Icons.archive_outlined,
+              ),
             StatusChip(
               label:
                   'Base: ${product.unitConfig.baseUomCode} (${product.unitConfig.dimension.name.toUpperCase()})',
@@ -146,6 +154,52 @@ class _ProductDetailContent extends StatelessWidget {
             ),
           ],
         ),
+        if (canManageCatalog) ...[
+          const SizedBox(height: AppSpacing.sm),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: GlassButton(
+              label: product.isArchived ? 'Restore Product' : 'Archive Product',
+              icon: product.isArchived
+                  ? Icons.unarchive_outlined
+                  : Icons.archive_outlined,
+              isPrimary: false,
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              onPressed: () async {
+                final nextArchived = !product.isArchived;
+                final confirmed = await showGlassConfirmDialog(
+                  context: context,
+                  title: nextArchived ? 'Archive Product?' : 'Restore Product?',
+                  message: nextArchived
+                      ? 'Soft-archive ${product.sku} (${product.name})? Historical stock ledger entries and balances remain preserved (OPEN-PC-06).'
+                      : 'Restore ${product.sku} (${product.name}) to ACTIVE catalog status?',
+                  confirmLabel: nextArchived ? 'Archive' : 'Restore',
+                  isDestructive: nextArchived,
+                );
+                if (!confirmed) return;
+                final err = await invVm.updateProduct(
+                  productId: product.id,
+                  isArchived: nextArchived,
+                  actorDisplayName: authVm.currentUser.displayName,
+                  actorRole: authVm.effectiveRole,
+                );
+                await syncVm.refresh();
+                await authVm.refresh();
+                if (!context.mounted) return;
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(
+                    content: Text(
+                      err ??
+                          (nextArchived
+                              ? 'Archived ${product.sku} (queued for sync).'
+                              : 'Restored ${product.sku} to ACTIVE (queued for sync).'),
+                    ),
+                  ),
+                );
+              },
+            ),
+          ),
+        ],
         const SizedBox(height: AppSpacing.lg),
         GlassSectionHeader(
           title: 'Units & Packaging (Group B Option B)',

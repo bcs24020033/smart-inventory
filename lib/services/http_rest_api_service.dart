@@ -144,6 +144,49 @@ class HttpRestApiService implements IRestApiService {
     }
   }
 
+  /// Downloads a workspace-scoped CSV export (`balances`, `transactions`, or `audit`)
+  /// from `/api/v1/reports/export` (DEF-04).
+  Future<({String csv, String filename})> downloadCsv({
+    required String workspaceId,
+    required String type,
+  }) async {
+    final token = await bearerTokenProvider();
+    if (token == null || token.isEmpty) {
+      throw const AuthorizationApiException(
+        statusCode: 401,
+        code: 'MISSING_TOKEN',
+        message: 'Authentication required before exporting reports.',
+      );
+    }
+    final uri = resolveEndpointUri('/reports/export', {'type': type});
+    try {
+      final request = await _client.getUrl(uri).timeout(timeout);
+      request.headers.set('Authorization', 'Bearer $token');
+      request.headers.set('X-Workspace-Id', workspaceId);
+      request.headers.set('Accept', 'text/csv');
+      final response = await request.close().timeout(timeout);
+      final rawBody = await response.transform(utf8.decoder).join();
+      _throwIfError(
+        statusCode: response.statusCode,
+        rawBody: rawBody,
+        workspaceId: workspaceId,
+        retryAfterHeader: response.headers.value('retry-after'),
+      );
+      final cd = response.headers.value('content-disposition') ?? '';
+      final match = RegExp(r'filename="([^"]+)"').firstMatch(cd);
+      final filename = match?.group(1) ?? 'smart_inventory_${workspaceId}_$type.csv';
+      return (csv: rawBody, filename: filename);
+    } on ApiException {
+      rethrow;
+    } on TimeoutException {
+      throw const NetworkApiException(message: 'CSV export request timed out.');
+    } on SocketException catch (e) {
+      throw NetworkApiException(message: 'Network error: ${e.message}');
+    } on HttpException catch (e) {
+      throw NetworkApiException(message: 'HTTP transport error: ${e.message}');
+    }
+  }
+
   @override
   Future<EmbeddedSyncAck> sendMutation(RestMutationRequest request) async {
     final token = await bearerTokenProvider();

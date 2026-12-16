@@ -39,7 +39,10 @@ class AuthServiceImpl implements IAuthService {
   final HttpRestApiService? _httpApi;
   final bool _allowLocalFallback;
   final String _defaultUserId;
+  final DateTime Function() _now;
   AuthSession? _cachedSession;
+  Future<AuthSession?>? _refreshInFlight;
+  DateTime? _lastNetworkRefreshFailureAt;
   String? _lastDisplayName;
   String? _lastEmail;
   List<Map<String, dynamic>> _lastServerWorkspaces = const [];
@@ -49,7 +52,8 @@ class AuthServiceImpl implements IAuthService {
     this._httpApi,
     this._allowLocalFallback = false,
     this._defaultUserId = 'usr_owner_01',
-  });
+    DateTime Function()? clock,
+  }) : _now = clock ?? (() => DateTime.now().toUtc());
 
   String? get lastDisplayName => _lastDisplayName;
   String? get lastEmail => _lastEmail;
@@ -82,16 +86,12 @@ class AuthServiceImpl implements IAuthService {
     return false;
   }
 
-  @override
-  Future<AuthSession?> getCurrentSession() async {
-    if (_cachedSession != null) {
-      return _cachedSession;
-    }
+  Future<AuthSession?> _readPersistedSession() async {
     try {
       final raw = await _secureStorage.read(_sessionStorageKey);
       if (raw == null || raw.isEmpty) return null;
       final decoded = jsonDecode(raw) as Map<String, dynamic>;
-      final session = AuthSession(
+      return AuthSession(
         userId: decoded['userId'] as String,
         accessToken: decoded['accessToken'] as String,
         refreshToken: decoded['refreshToken'] as String?,
@@ -99,14 +99,56 @@ class AuthServiceImpl implements IAuthService {
         expiresAt: DateTime.parse(decoded['expiresAt'] as String),
         isGuest: decoded['isGuest'] == true,
       );
-      if (session.isExpired(DateTime.now().toUtc())) {
-        await signOut();
-        return null;
-      }
-      _cachedSession = session;
-      return session;
-    } catch (e) {
-      debugPrint('AuthServiceImpl: failed to read persisted session: $e');
+    } catch (_) {
+      // Do not log raw storage contents/credentials on parse failure.
+      debugPrint('AuthServiceImpl: persisted session unreadable; ignoring.');
+      return null;
+    }
+  }
+
+  Future<void> _clearLocalSessionOnly() async {
+    _cachedSession = null;
+    _lastNetworkRefreshFailureAt = null;
+    try {
+      await _secureStorage.delete(_sessionStorageKey);
+    } catch (_) {
+      debugPrint('AuthServiceImpl: failed to clear persisted session.');
+    }
+  }
+
+  @override
+  Future<AuthSession?> getCurrentSession() async {
+    final now = _now();
+    final candidate = _cachedSession ?? await _readPersistedSession();
+    if (candidate == null) return null;
+
+    if (!candidate.isExpired(now)) {
+      _cachedSession = candidate;
+      return candidate;
+    }
+
+    // DEF-01: Access token is expired — attempt refresh before clearing session.
+    final refreshTok = candidate.refreshToken?.trim();
+    if (refreshTok == null || refreshTok.isEmpty) {
+      await _clearLocalSessionOnly();
+      return null;
+    }
+
+    // Prevent infinite refresh loops when offline or repeatedly invoked during bootstrap.
+    if (_lastNetworkRefreshFailureAt != null &&
+        now.difference(_lastNetworkRefreshFailureAt!) <
+            const Duration(seconds: 5)) {
+      _cachedSession = candidate;
+      return candidate;
+    }
+
+    try {
+      return await _performSingleFlightRefresh(
+        candidate,
+        preserveOnNetworkFailure: true,
+      );
+    } on ApiException {
+      // Expired, revoked, or invalid refresh token — session already cleared safely.
       return null;
     }
   }
@@ -379,38 +421,100 @@ class AuthServiceImpl implements IAuthService {
     return session;
   }
 
-  @override
-  Future<AuthSession> refreshSession() async {
-    final current = await getCurrentSession();
-    if (current == null) {
+  Future<AuthSession?> _performSingleFlightRefresh(
+    AuthSession baseSession, {
+    required bool preserveOnNetworkFailure,
+  }) async {
+    final existingInFlight = _refreshInFlight;
+    if (existingInFlight != null) {
+      return existingInFlight;
+    }
+
+    final future = _executeRefresh(
+      baseSession,
+      preserveOnNetworkFailure: preserveOnNetworkFailure,
+    );
+    _refreshInFlight = future;
+    try {
+      return await future;
+    } finally {
+      if (identical(_refreshInFlight, future)) {
+        _refreshInFlight = null;
+      }
+    }
+  }
+
+  Future<AuthSession?> _executeRefresh(
+    AuthSession current, {
+    required bool preserveOnNetworkFailure,
+  }) async {
+    final refreshTok = current.refreshToken?.trim();
+    if (_httpApi != null) {
+      if (refreshTok == null || refreshTok.isEmpty) {
+        await _clearLocalSessionOnly();
+        throw const AuthorizationApiException(
+          message: 'Refresh token is unavailable. Please sign in again.',
+          statusCode: 401,
+          code: 'MISSING_REFRESH_TOKEN',
+        );
+      }
+      try {
+        final json = await _httpApi.postJson(
+          path: '/auth/refresh',
+          body: {'refreshToken': refreshTok},
+          requireAuth: false,
+        );
+        final nextAccess = json['accessToken'] as String?;
+        if (nextAccess == null || nextAccess.trim().isEmpty) {
+          await _clearLocalSessionOnly();
+          throw const AuthorizationApiException(
+            message: 'Malformed refresh response.',
+            statusCode: 401,
+            code: 'INVALID_REFRESH_RESPONSE',
+          );
+        }
+        final expiresAtStr = json['expiresAt'] as String?;
+        final refreshed = AuthSession(
+          userId: current.userId,
+          accessToken: nextAccess,
+          refreshToken: (json['refreshToken'] as String?) ?? current.refreshToken,
+          activeWorkspaceId: current.activeWorkspaceId,
+          expiresAt: expiresAtStr != null
+              ? DateTime.parse(expiresAtStr)
+              : _now().add(const Duration(hours: 1)),
+          isGuest: current.isGuest,
+        );
+        _lastNetworkRefreshFailureAt = null;
+        await _persistSession(refreshed);
+        return refreshed;
+      } on AuthorizationApiException {
+        // Expired, revoked, or invalid refresh token -> safe logout
+        await _clearLocalSessionOnly();
+        rethrow;
+      } on ValidationApiException {
+        await _clearLocalSessionOnly();
+        rethrow;
+      } on NetworkApiException {
+        // Network unavailable -> preserve valid refresh token on disk for later recovery
+        _lastNetworkRefreshFailureAt = _now();
+        if (preserveOnNetworkFailure) {
+          _cachedSession = current;
+          return current;
+        }
+        rethrow;
+      }
+    }
+
+    if (!_allowLocalFallback) {
+      await _clearLocalSessionOnly();
       throw const AuthorizationApiException(
-        message: 'No active session to refresh.',
+        message: 'Live backend connection is required to refresh session.',
         statusCode: 401,
-        code: 'UNAUTHENTICATED',
+        code: 'LIVE_AUTH_REQUIRED',
       );
     }
 
-    if (_httpApi != null && current.refreshToken != null) {
-      final json = await _httpApi.postJson(
-        path: '/auth/refresh',
-        body: {'refreshToken': current.refreshToken},
-      );
-      final expiresAtStr = json['expiresAt'] as String?;
-      final refreshed = AuthSession(
-        userId: current.userId,
-        accessToken: json['accessToken'] as String,
-        refreshToken: (json['refreshToken'] as String?) ?? current.refreshToken,
-        activeWorkspaceId: current.activeWorkspaceId,
-        expiresAt: expiresAtStr != null
-            ? DateTime.parse(expiresAtStr)
-            : DateTime.now().toUtc().add(const Duration(hours: 1)),
-        isGuest: current.isGuest,
-      );
-      await _persistSession(refreshed);
-      return refreshed;
-    }
-
-    final now = DateTime.now().toUtc();
+    final now = _now();
     final refreshed = AuthSession(
       userId: current.userId,
       accessToken: 'si_refreshed_${now.millisecondsSinceEpoch}',
@@ -419,7 +523,32 @@ class AuthServiceImpl implements IAuthService {
       expiresAt: now.add(const Duration(hours: 12)),
       isGuest: current.isGuest,
     );
+    _lastNetworkRefreshFailureAt = null;
     await _persistSession(refreshed);
+    return refreshed;
+  }
+
+  @override
+  Future<AuthSession> refreshSession() async {
+    final current = _cachedSession ?? await _readPersistedSession();
+    if (current == null) {
+      throw const AuthorizationApiException(
+        message: 'No active session to refresh.',
+        statusCode: 401,
+        code: 'UNAUTHENTICATED',
+      );
+    }
+    final refreshed = await _performSingleFlightRefresh(
+      current,
+      preserveOnNetworkFailure: false,
+    );
+    if (refreshed == null) {
+      throw const AuthorizationApiException(
+        message: 'Session could not be refreshed.',
+        statusCode: 401,
+        code: 'REFRESH_FAILED',
+      );
+    }
     return refreshed;
   }
 
@@ -447,22 +576,19 @@ class AuthServiceImpl implements IAuthService {
 
   @override
   Future<void> signOut() async {
-    final refreshTok = _cachedSession?.refreshToken;
-    _cachedSession = null;
-    if (_httpApi != null && refreshTok != null) {
+    final existing = _cachedSession ?? await _readPersistedSession();
+    final refreshTok = existing?.refreshToken;
+    await _clearLocalSessionOnly();
+    if (_httpApi != null && refreshTok != null && refreshTok.isNotEmpty) {
       try {
         await _httpApi.postJson(
           path: '/auth/logout',
           body: {'refreshToken': refreshTok},
+          requireAuth: false,
         );
-      } catch (e) {
-        debugPrint('AuthServiceImpl: remote logout skipped ($e)');
+      } catch (_) {
+        debugPrint('AuthServiceImpl: remote logout skipped (offline/unreachable).');
       }
-    }
-    try {
-      await _secureStorage.delete(_sessionStorageKey);
-    } catch (e) {
-      debugPrint('AuthServiceImpl: failed to clear secure storage: $e');
     }
   }
 
@@ -478,8 +604,8 @@ class AuthServiceImpl implements IAuthService {
     });
     try {
       await _secureStorage.write(_sessionStorageKey, payload);
-    } catch (e) {
-      debugPrint('AuthServiceImpl: secure storage write failed: $e');
+    } catch (_) {
+      debugPrint('AuthServiceImpl: secure storage write failed.');
     }
   }
 }
