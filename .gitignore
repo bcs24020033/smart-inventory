@@ -82,3 +82,16 @@ google-services.json
 # Android Gradle generated build output
 android/build/
 
+# Python & Streamlit Web Admin secrets / caches
+.streamlit/secrets.toml
+streamlit_admin/.streamlit/secrets.toml
+streamlit_admin/.env
+streamlit_admin/.env.*
+!streamlit_admin/.streamlit/secrets.toml.example
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+venv/
+
+
