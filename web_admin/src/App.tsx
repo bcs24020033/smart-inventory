@@ -40,6 +40,9 @@ function purgeLegacyWebStorageSession() {
     if (typeof sessionStorage !== 'undefined') {
       sessionStorage.removeItem(LEGACY_SESSION_STORAGE_KEY);
     }
+    if (typeof localStorage !== 'undefined') {
+      localStorage.removeItem(LEGACY_SESSION_STORAGE_KEY);
+    }
   } catch {
     // ignore storage errors
   }
@@ -270,6 +273,10 @@ export function App() {
       notify('New password must be at least 8 characters long.', true);
       return;
     }
+    if (newPassword.length > 128) {
+      notify('New password must be at most 128 characters.', true);
+      return;
+    }
     if (newPassword !== confirmNewPassword) {
       notify('New password and confirmation do not match.', true);
       return;
@@ -277,6 +284,11 @@ export function App() {
     setPwSaving(true);
     try {
       const res = await apiClient.changePassword(currentPassword, newPassword);
+      apiClient.configure({
+        accessToken: res.accessToken,
+        refreshToken: res.refreshToken,
+        workspaceId: activeWorkspaceId,
+      });
       setSession((prev) =>
         prev ? { ...prev, accessToken: res.accessToken, refreshToken: res.refreshToken } : prev,
       );
@@ -455,6 +467,7 @@ export function App() {
             auditLogs={auditLogs}
             notifications={notifications}
             isArchived={isReadOnlyMode}
+            isGuest={isGuest}
             onReload={reloadWorkspaceData}
             onNotify={notify}
             onExportAuditCsv={() => void handleExportCsv('audit')}
@@ -471,6 +484,7 @@ export function App() {
                 value={currentPassword}
                 onChange={(e) => setCurrentPassword(e.target.value)}
                 required
+                maxLength={128}
                 autoComplete="current-password"
               />
             </label>
@@ -483,6 +497,7 @@ export function App() {
                 onChange={(e) => setNewPassword(e.target.value)}
                 required
                 minLength={8}
+                maxLength={128}
                 autoComplete="new-password"
               />
             </label>
@@ -494,6 +509,7 @@ export function App() {
                 value={confirmNewPassword}
                 onChange={(e) => setConfirmNewPassword(e.target.value)}
                 required
+                maxLength={128}
                 autoComplete="new-password"
               />
             </label>

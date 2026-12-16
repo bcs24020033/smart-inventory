@@ -957,9 +957,11 @@ class _AuditAndNotificationsTab extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        const GlassSectionHeader(
+        GlassSectionHeader(
           title: 'Notifications (D03)',
-          subtitle: 'Per-user read state decoupled from Workspace lifecycle',
+          subtitle: authVm.isGuest
+              ? 'Read-only preview in Guest Demo Mode'
+              : 'Per-user read state decoupled from Workspace lifecycle',
         ),
         const SizedBox(height: AppSpacing.xs),
         if (notifications.isEmpty)
@@ -975,7 +977,9 @@ class _AuditAndNotificationsTab extends StatelessWidget {
               padding: const EdgeInsets.only(bottom: AppSpacing.xs),
               child: GlassCard(
                 padding: AppSpacing.paddingSm,
-                onTap: () => authVm.markNotificationRead(n.id),
+                onTap: authVm.isGuest
+                    ? null
+                    : () => authVm.markNotificationRead(n.id),
                 child: Row(
                   children: [
                     Expanded(
@@ -1101,6 +1105,12 @@ class _ChangePasswordSheetState extends State<_ChangePasswordSheet> {
     if (newPassword.length < 8) {
       setState(
         () => _errorText = 'New password must be at least 8 characters.',
+      );
+      return;
+    }
+    if (newPassword.length > 128) {
+      setState(
+        () => _errorText = 'New password must be at most 128 characters.',
       );
       return;
     }

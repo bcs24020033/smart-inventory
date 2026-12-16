@@ -158,7 +158,9 @@ class _MovementsSection extends StatelessWidget {
               ),
               const SizedBox(height: AppSpacing.xs),
               Text(
-                readOnly
+                authVm.isGuest
+                    ? 'Guest Demo Mode is read-only. Register or Sign In to record stock movements.'
+                    : readOnly
                     ? 'Archived Workspace is read-only (D08).'
                     : 'Every movement writes an immutable TransactionUnitSnapshot (D11) and queues an offline sync op (D22).',
                 style: Theme.of(context).textTheme.labelSmall,

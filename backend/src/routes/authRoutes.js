@@ -82,6 +82,9 @@ export function registerAuthRoutes(app, { db, env }) {
     if (!email || !password) {
       throw new DomainError(400, 'INVALID_INPUT', 'Email and password are required.');
     }
+    if (password.length > 128) {
+      throw new DomainError(401, 'INVALID_CREDENTIALS', 'Invalid email or password.');
+    }
 
     const user = cloneRow(
       db.prepare('SELECT * FROM users WHERE LOWER(email) = LOWER(?)').get(email),
@@ -346,8 +349,14 @@ export function registerAuthRoutes(app, { db, env }) {
     if (newPassword.length < 8) {
       throw new DomainError(400, 'WEAK_PASSWORD', 'New password must be at least 8 characters long.');
     }
+    if (newPassword.length > 128) {
+      throw new DomainError(400, 'PASSWORD_TOO_LONG', 'New password must be at most 128 characters.');
+    }
     if (currentPassword === newPassword) {
       throw new DomainError(400, 'PASSWORD_UNCHANGED', 'New password must differ from current password.');
+    }
+    if (currentPassword.length > 128) {
+      throw new DomainError(401, 'INVALID_CREDENTIALS', 'Current password is incorrect.');
     }
 
     const userRow = cloneRow(db.prepare('SELECT * FROM users WHERE id = ?').get(authUser.id));

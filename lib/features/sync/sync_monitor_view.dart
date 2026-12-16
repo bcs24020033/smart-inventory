@@ -453,11 +453,19 @@ class _SyncQueueCard extends StatelessWidget {
                       : AppColors.lightSuccessText,
                 ),
               ),
-            if (diag.lastErrorMessage != null)
+            if (diag.lastErrorMessage != null || diag.nextRetryAt != null)
               Padding(
                 padding: const EdgeInsets.only(top: 4),
                 child: Text(
-                  'Attempt ${diag.attemptCount}: ${diag.lastErrorMessage}',
+                  [
+                    if (diag.lastErrorMessage != null)
+                      'Attempt ${diag.attemptCount}'
+                          '${diag.lastStatusCode != null ? ' (HTTP ${diag.lastStatusCode})' : ''}: '
+                          '${diag.lastErrorMessage}',
+                    if (op.status == SyncOperationStatus.pending &&
+                        diag.nextRetryAt != null)
+                      'Next backoff retry: ${diag.nextRetryAt!.toLocal().toIso8601String()}',
+                  ].join('\n'),
                   style: TextStyle(
                     fontSize: 12,
                     color: Theme.of(context).brightness == Brightness.dark

@@ -235,6 +235,12 @@ class AuthServiceImpl implements IAuthService {
         code: 'WEAK_PASSWORD',
       );
     }
+    if (password.length > 128) {
+      throw const ValidationApiException(
+        message: 'Password must be at most 128 characters.',
+        code: 'PASSWORD_TOO_LONG',
+      );
+    }
     if (password != confirmPassword) {
       throw const ValidationApiException(
         message: 'Password and Confirm Password must match.',
@@ -359,6 +365,12 @@ class AuthServiceImpl implements IAuthService {
       throw const ValidationApiException(
         message: 'New password must be at least 8 characters long.',
         code: 'WEAK_PASSWORD',
+      );
+    }
+    if (newPassword.length > 128) {
+      throw const ValidationApiException(
+        message: 'New password must be at most 128 characters.',
+        code: 'PASSWORD_TOO_LONG',
       );
     }
 
@@ -577,18 +589,22 @@ class AuthServiceImpl implements IAuthService {
   @override
   Future<void> signOut() async {
     final existing = _cachedSession ?? await _readPersistedSession();
-    final refreshTok = existing?.refreshToken;
-    await _clearLocalSessionOnly();
-    if (_httpApi != null && refreshTok != null && refreshTok.isNotEmpty) {
-      try {
+    final refreshTok = existing?.refreshToken?.trim();
+    final accessTok = existing?.accessToken.trim();
+    final hasRefresh = refreshTok != null && refreshTok.isNotEmpty;
+    final hasAccess = accessTok != null && accessTok.isNotEmpty;
+    try {
+      if (_httpApi != null && (hasRefresh || hasAccess)) {
         await _httpApi.postJson(
           path: '/auth/logout',
-          body: {'refreshToken': refreshTok},
-          requireAuth: false,
+          body: hasRefresh ? {'refreshToken': refreshTok} : const <String, Object?>{},
+          requireAuth: hasAccess,
         );
-      } catch (_) {
-        debugPrint('AuthServiceImpl: remote logout skipped (offline/unreachable).');
       }
+    } catch (_) {
+      debugPrint('AuthServiceImpl: remote logout skipped (offline/unreachable).');
+    } finally {
+      await _clearLocalSessionOnly();
     }
   }
 

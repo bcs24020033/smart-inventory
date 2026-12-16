@@ -201,9 +201,15 @@ export class SmartInventoryApiClient {
   }
 
   async logout(): Promise<void> {
-    if (!this.refreshToken) return;
+    if (!this.refreshToken && !this.accessToken) return;
     try {
-      await this.request('POST', '/auth/logout', { refreshToken: this.refreshToken }, {}, false);
+      await this.request(
+        'POST',
+        '/auth/logout',
+        this.refreshToken ? { refreshToken: this.refreshToken } : {},
+        {},
+        false,
+      );
     } catch {
       // best effort
     }

@@ -509,6 +509,7 @@ class AuthWorkspaceViewModel extends ChangeNotifier {
   }
 
   Future<void> markNotificationRead(String notificationId) async {
+    if (isGuest) return;
     await _repository.markNotificationRead(
       notificationId,
       userId: _currentUser.id,

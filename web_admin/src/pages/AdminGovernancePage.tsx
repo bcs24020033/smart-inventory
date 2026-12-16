@@ -40,6 +40,7 @@ export function AdminGovernancePage({
   auditLogs,
   notifications,
   isArchived: isArchivedProp,
+  isGuest = false,
   onReload,
   onNotify,
   onExportAuditCsv,
@@ -50,6 +51,7 @@ export function AdminGovernancePage({
   auditLogs: AuditLog[];
   notifications: NotificationItem[];
   isArchived?: boolean;
+  isGuest?: boolean;
   onReload: () => Promise<void>;
   onNotify: (msg: string, isError?: boolean) => void;
   onExportAuditCsv?: () => void;
@@ -184,9 +186,9 @@ export function AdminGovernancePage({
     <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
       <GlassCard
         title={`Workspace Governance — ${workspace.name}`}
-        subtitle={`Your Role: ${workspace.role} • Status: ${workspace.status}`}
+        subtitle={`Your Role: ${isGuest ? 'GUEST (READ-ONLY)' : workspace.role} • Status: ${workspace.status}`}
         actions={
-          isOwner ? (
+          isOwner && !isGuest ? (
             workspace.status === 'ACTIVE' ? (
               <button type="button" className="glass-btn danger" onClick={() => setConfirmArchive(true)}>
                 Archive Workspace (RBAC-01)
@@ -278,7 +280,7 @@ export function AdminGovernancePage({
                     <StatusChip label={n.isRead ? 'READ' : n.severity} tone={n.isRead ? 'info' : n.severity === 'CRITICAL' ? 'danger' : 'warning'} />
                   </div>
                   <p style={{ margin: '6px 0', fontSize: '0.84rem', color: 'var(--text-secondary)' }}>{n.body}</p>
-                  {!n.isRead && (
+                  {!n.isRead && !isGuest && (
                     <button type="button" className="glass-btn" onClick={() => void handleMarkRead(n.id)}>Mark Read</button>
                   )}
                 </div>

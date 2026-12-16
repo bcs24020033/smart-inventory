@@ -231,3 +231,53 @@ test('SEC-04: rate limiter prunes expired entries and throttles /auth/refresh an
     await cleanup();
   }
 });
+
+test('Password max-length (128 chars) enforced on /auth/login and /auth/change-password', async () => {
+  const { app, cleanup } = await createTempApp();
+  try {
+    const overlong = 'A'.repeat(129);
+
+    // /auth/login fast-fails with 401 INVALID_CREDENTIALS for >128 char passwords
+    const loginRes = await app.inject({
+      method: 'POST',
+      url: '/api/v1/auth/login',
+      payload: { email: 'owner@smartinventory.app', password: overlong },
+    });
+    assert.equal(loginRes.statusCode, 401);
+    assert.equal(loginRes.json().error, 'INVALID_CREDENTIALS');
+
+    // Register a fresh user to test /auth/change-password bounds
+    const reg = await app.inject({
+      method: 'POST',
+      url: '/api/v1/auth/register',
+      payload: {
+        fullName: 'Bounds Tester',
+        email: 'bounds.tester@smartinventory.app',
+        password: 'ValidPassword123!',
+        confirmPassword: 'ValidPassword123!',
+      },
+    });
+    assert.equal(reg.statusCode, 201);
+    const token = reg.json().accessToken;
+
+    const tooLongNew = await app.inject({
+      method: 'POST',
+      url: '/api/v1/auth/change-password',
+      headers: { authorization: `Bearer ${token}` },
+      payload: { currentPassword: 'ValidPassword123!', newPassword: overlong },
+    });
+    assert.equal(tooLongNew.statusCode, 400);
+    assert.equal(tooLongNew.json().error, 'PASSWORD_TOO_LONG');
+
+    const tooLongCurrent = await app.inject({
+      method: 'POST',
+      url: '/api/v1/auth/change-password',
+      headers: { authorization: `Bearer ${token}` },
+      payload: { currentPassword: overlong, newPassword: 'AnotherValidPassword123!' },
+    });
+    assert.equal(tooLongCurrent.statusCode, 401);
+    assert.equal(tooLongCurrent.json().error, 'INVALID_CREDENTIALS');
+  } finally {
+    await cleanup();
+  }
+});

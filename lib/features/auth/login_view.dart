@@ -84,6 +84,13 @@ class _LoginViewState extends State<LoginView> {
         );
         return;
       }
+      if (password.length > 128) {
+        setState(
+          () => _localValidationError =
+              'Password must be at most 128 characters.',
+        );
+        return;
+      }
       if (password != confirm) {
         setState(
           () => _localValidationError =

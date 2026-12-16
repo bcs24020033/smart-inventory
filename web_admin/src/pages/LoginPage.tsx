@@ -47,6 +47,10 @@ export function LoginPage({
         setError('Password must be at least 8 characters long.');
         return;
       }
+      if (password.length > 128) {
+        setError('Password must be at most 128 characters.');
+        return;
+      }
       if (password !== confirmPassword) {
         setError('Password and Confirm Password do not match.');
         return;

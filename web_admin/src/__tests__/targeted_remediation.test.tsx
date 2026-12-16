@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from '../App';
 import { apiClient } from '../api/client';
+import { AdminGovernancePage } from '../pages/AdminGovernancePage';
 
 describe('SEC-02 Web Admin In-Memory Token Storage Hardening', () => {
   let container: HTMLDivElement;
@@ -146,5 +147,72 @@ describe('SEC-02 Web Admin In-Memory Token Storage Hardening', () => {
     await act(async () => {
       root.unmount();
     });
+  });
+
+  it('AdminGovernancePage hides Mark Read and renders GUEST (READ-ONLY) role in Guest Mode', async () => {
+    const root = createRoot(container);
+    await act(async () => {
+      root.render(
+        <AdminGovernancePage
+          workspace={{
+            id: 'ws_guest_demo',
+            name: 'Demo Logistics Sandbox',
+            description: 'Isolated read-only public demo workspace',
+            status: 'ACTIVE',
+            role: 'STAFF',
+            version: 1,
+          }}
+          members={[]}
+          customRoles={[]}
+          auditLogs={[]}
+          notifications={[
+            {
+              id: 'ntf_guest_1',
+              type: 'SYSTEM',
+              title: 'Demo Alert',
+              body: 'Read-only guest notification',
+              severity: 'WARNING',
+              isRead: false,
+              created_at: '2026-12-16T00:00:00.000Z',
+            },
+          ]}
+          isArchived
+          isGuest
+          onReload={async () => {}}
+          onNotify={() => {}}
+        />,
+      );
+    });
+
+    expect(container.textContent).toContain('Your Role: GUEST (READ-ONLY)');
+    expect(container.textContent).not.toContain('Mark Read');
+
+    await act(async () => {
+      root.unmount();
+    });
+  });
+
+  it('apiClient.logout invokes /auth/logout with Bearer token even when refreshToken is null', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(JSON.stringify({ ok: true }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    );
+
+    apiClient.configure({
+      accessToken: 'bearer-only-token',
+      refreshToken: null,
+      workspaceId: 'ws_apex',
+    });
+
+    await apiClient.logout();
+
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    const [url, init] = fetchSpy.mock.calls[0]!;
+    expect(String(url)).toContain('/auth/logout');
+    expect((init?.headers as Record<string, string>)?.Authorization).toBe('Bearer bearer-only-token');
+
+    apiClient.configure({ accessToken: null, refreshToken: null, workspaceId: null });
   });
 });

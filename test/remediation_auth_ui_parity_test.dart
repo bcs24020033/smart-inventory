@@ -512,5 +512,116 @@ void main() {
         throwsA(isA<Exception>()),
       );
     });
+
+    test('Password max-length (>128 chars) rejected in AuthServiceImpl register & changePassword', () async {
+      final storage = InMemorySecureStorageService();
+      final auth = AuthServiceImpl(
+        secureStorage: storage,
+        allowLocalFallback: true,
+      );
+      final overlong = 'P' * 129;
+
+      await expectLater(
+        auth.register(
+          fullName: 'Bounds User',
+          email: 'bounds@smartinventory.app',
+          password: overlong,
+          confirmPassword: overlong,
+        ),
+        throwsA(
+          isA<ValidationApiException>().having(
+            (e) => e.code,
+            'code',
+            'PASSWORD_TOO_LONG',
+          ),
+        ),
+      );
+
+      await auth.register(
+        fullName: 'Bounds User',
+        email: 'bounds@smartinventory.app',
+        password: 'ValidPassword123!',
+        confirmPassword: 'ValidPassword123!',
+      );
+
+      await expectLater(
+        auth.changePassword(
+          currentPassword: 'ValidPassword123!',
+          newPassword: overlong,
+        ),
+        throwsA(
+          isA<ValidationApiException>().having(
+            (e) => e.code,
+            'code',
+            'PASSWORD_TOO_LONG',
+          ),
+        ),
+      );
+    });
+
+    test('AuthServiceImpl.signOut sends Bearer token to /auth/logout even without refreshToken', () async {
+      final prevOverrides = HttpOverrides.current;
+      HttpOverrides.global = null;
+      addTearDown(() => HttpOverrides.global = prevOverrides);
+
+      String? capturedAuthHeader;
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() async => server.close(force: true));
+      server.listen((req) async {
+        if (req.uri.path == '/api/v1/auth/logout') {
+          capturedAuthHeader = req.headers.value('authorization');
+          req.response
+            ..statusCode = 200
+            ..headers.set('content-type', 'application/json')
+            ..write('{"ok":true}');
+          await req.response.close();
+          return;
+        }
+        req.response.statusCode = 404;
+        await req.response.close();
+      });
+
+      final storage = InMemorySecureStorageService();
+      late AuthServiceImpl auth;
+      final httpApi = HttpRestApiService(
+        baseUri: Uri.parse('http://127.0.0.1:${server.port}/api/v1'),
+        bearerTokenProvider: () async =>
+            (await auth.getCurrentSession())?.accessToken,
+      );
+      addTearDown(httpApi.close);
+      auth = AuthServiceImpl(
+        secureStorage: storage,
+        httpApi: httpApi,
+        allowLocalFallback: false,
+      );
+
+      await storage.write(
+        'smart_inventory_auth_session_v1',
+        '{"userId":"usr_1","accessToken":"bearer_only_tok","refreshToken":null,"activeWorkspaceId":"ws_apex","expiresAt":"2099-01-01T00:00:00.000Z","isGuest":false}',
+      );
+
+      await auth.signOut();
+
+      expect(capturedAuthHeader, 'Bearer bearer_only_tok');
+      expect(await auth.getCurrentSession(), isNull);
+    });
+
+    test('AuthWorkspaceViewModel.markNotificationRead is a no-op in Guest Mode', () async {
+      final repo = InMemoryInventoryRepository(includeSeedDemoQueue: false);
+      final auth = AuthServiceImpl(
+        secureStorage: InMemorySecureStorageService(),
+        allowLocalFallback: true,
+      );
+      final vm = AuthWorkspaceViewModel(authService: auth, repository: repo);
+      final ok = await vm.continueAsGuest();
+      expect(ok, isTrue);
+      expect(vm.isGuest, isTrue);
+
+      final beforeUnread = vm.unreadNotificationCount;
+      if (vm.notifications.isNotEmpty) {
+        await vm.markNotificationRead(vm.notifications.first.id);
+      }
+      expect(vm.unreadNotificationCount, beforeUnread);
+    });
   });
 }
