@@ -67,15 +67,16 @@ Key engineering pillars:
 4. **FEFO Expiration Tracking & Alerts:** Visual expiration urgency indicators (`EXPIRED`, `EXPIRING_SOON`, `OK`), FEFO batch ordering, low-stock thresholds, and Android local notifications (`NotificationCompat`).
 5. **Offline-First Sync & Conflict Resolution:** Mobile Drift v2 local SQLite database, FIFO offline mutation queue, `Idempotency-Key` + `X-Payload-Hash` deduplication, incremental `/sync/pull?since=`, and `409` Keep-Server / Rebase-Retry UI.
 6. **Native Device Features:** Camera & Gallery photo upload (`<= 1024px` downscaling), live barcode scanning (`mobile_scanner`), GPS Nearest Facility Locator (`FUSED`/`GPS` + Haversine distance), continuous `ConnectivityManager` reconnect detection, and adaptive Light/Dark Phone/Tablet Liquid Glass UI.
-7. **Compulsory Web Admin Console:** Independent Admin Backend (`:4001`), strictly in-memory token management, governance overview, audit log filtering, and formula-injection-safe CSV exports.
+7. **Compulsory Web Admin Console (Python Streamlit):** Direct TLS-secured **Streamlit Web Admin** (`streamlit_admin/app.py`) connecting to Supabase PostgreSQL 17 with per-session RBAC, transaction-local RLS context, XSS-safe rendering, cross-workspace BOLA guards, rate-limited scrypt login, live session revocation checks, immutable audit logs, and formula-injection-safe CSV exports. *(Legacy React + Fastify Admin Backend `:4001` preserved in-repo as rollback reference.)*
 
 ---
 
 ## 5. Installation Prerequisites
 
 - **Node.js** `>= 22.13` (for `node:sqlite` + ESM support) and **npm**
+- **Python** `>= 3.11` and **pip** (for `streamlit_admin/`)
 - **Flutter SDK** `>= 3.24` and **Dart SDK** `>= 3.5`
-- **Android Studio / Android SDK** (API 36 `compileSdk`/`targetSdk`, ADB Platform Tools)
+- **Android Studio / Android SDK** (API 36 `compileSdk`/`targetSdk`, ADB Platform Tools, Android Emulator)
 - *(Optional for Cloud DB)* A free **Supabase** project (PostgreSQL 17)
 
 ---
@@ -86,14 +87,14 @@ Key engineering pillars:
 cd backend
 npm install
 
-# Zero-config local mode (SQLite WAL, starts User :4000 + Admin :4001)
+# Zero-config local mode (SQLite WAL, starts User :4000 + legacy Admin :4001)
 npm run start:all
 ```
 
 Or run services individually:
 ```bash
 npm run start:user   # User Backend on http://localhost:4000
-npm run start:admin  # Admin Backend on http://localhost:4001
+npm run start:admin  # Legacy Admin Backend on http://localhost:4001
 ```
 
 ---
@@ -114,6 +115,7 @@ npm run start:admin  # Admin Backend on http://localhost:4001
    npm run db:status
    npm run verify:supabase
    ```
+5. *(Optional Defense-in-Depth — Owner Approval Required)* To enforce non-bypassable PostgreSQL RLS under the `smart_inventory_app` role (`DB_USE_APP_ROLE=true`), review and run [`docs/final_security/proposed_004_grant_app_role.sql`](docs/final_security/proposed_004_grant_app_role.sql) manually in the Supabase SQL Editor.
 
 Full setup, Free Plan sizing, TLS CA pinning, and backup/rollback instructions: [`docs/database/SUPABASE_SETUP_GUIDE.md`](docs/database/SUPABASE_SETUP_GUIDE.md).
 
@@ -132,10 +134,11 @@ cp streamlit_admin/.streamlit/secrets.toml.example streamlit_admin/.streamlit/se
 streamlit run streamlit_admin/app.py
 ```
 
-- **Public Free Hosting ($0 / No Bank Card):** Deploy `streamlit_admin/app.py` directly on **Streamlit Community Cloud**. See [`docs/streamlit_migration/DEPLOYMENT_GUIDE.md`](docs/streamlit_migration/DEPLOYMENT_GUIDE.md).
-- **Migration Docs:** See [`docs/streamlit_migration/`](docs/streamlit_migration/) (`MIGRATION_PLAN.md`, `FUNCTIONAL_MAPPING.md`, `SECURITY_REVIEW.md`, `DATABASE_COMPATIBILITY.md`, `TEST_REPORT.md`, `DEPLOYMENT_GUIDE.md`, `MIGRATION_COMPLETION_REPORT.md`).
+- **Public Free Hosting ($0 / No Bank Card):** Deploy `streamlit_admin/app.py` directly on **Streamlit Community Cloud**. See [`docs/streamlit_migration/DEPLOYMENT_GUIDE.md`](docs/streamlit_migration/DEPLOYMENT_GUIDE.md) and [`docs/final_security/PUBLIC_DEPLOYMENT_REPORT.md`](docs/final_security/PUBLIC_DEPLOYMENT_REPORT.md).
+- **Security Audit & Remediation:** See [`docs/final_security/FINAL_READ_ONLY_SECURITY_AUDIT.md`](docs/final_security/FINAL_READ_ONLY_SECURITY_AUDIT.md) and [`docs/final_security/SECURITY_REMEDIATION_REPORT.md`](docs/final_security/SECURITY_REMEDIATION_REPORT.md).
+- **Migration Docs:** See [`docs/streamlit_migration/`](docs/streamlit_migration/).
 
-*(Legacy React Web Admin archive under `web_admin/` can still be built locally via `cd web_admin && npm install && npm run build` if needed for rollback.)*
+*(Legacy React Web Admin archive under `web_admin/` is retained untouched as a rollback reference and can still be built via `cd web_admin && npm install && npm run build`.)*
 
 ---
 
@@ -146,17 +149,17 @@ flutter pub get
 
 # Run against local User Backend (Android Emulator uses 10.0.2.2:4000)
 flutter run --dart-define=API_BASE_URL=http://10.0.2.2:4000
-
-# Or for a physical Android phone connected via USB (with `adb reverse tcp:4000 tcp:4000`)
-flutter run --dart-define=API_BASE_URL=http://127.0.0.1:4000
 ```
+
+*(Note: Android API 37 `ConnectivityManager.onLost` offline-transition detection is hardened in `android/app/src/main/kotlin/com/smartinventory/smart_inventory/MainActivity.kt` via `EMU-DEF-001`.)*
 
 ---
 
 ## 10. Testing & Verification Instructions
 
 ```bash
-# 1. Python Streamlit Web Admin Suite (20 tests: Auth, Scrypt Parity, RBAC, D05/D07/D20, CSV, AppTest all 11 pages)
+# 1. Python Streamlit Web Admin Suite (29 tests: 20 baseline + 9 Phase 2 security remediation tests)
+python -m compileall -q streamlit_admin
 python -m pytest streamlit_admin/tests -v
 
 # 2. Backend Suite (35 tests: Auth, RBAC, Domain Math, Architecture A, Security, Real PG17 Migrations/RLS/HTTP E2E, .env/TLS)
@@ -169,9 +172,11 @@ cd backend && node scripts/verify_supabase_cloud.mjs --pglite-selftest
 dart analyze lib/ test/
 flutter test --no-pub --no-version-check
 
-# 5. Live Flutter-to-Backend HTTP E2E Test (requires backend running on :4000)
+# 5. Live Flutter-to-Backend HTTP E2E Test (1 test; requires isolated User Backend running on :4000 or custom LIVE_API_BASE_URL)
 flutter test test/live_backend_e2e_test.dart --no-pub --no-version-check
 ```
+
+**Latest Verified Automated Total:** **`181 / 181` PASS** (`29` Streamlit + `35` Backend + `117` Flutter incl. Live HTTP E2E), `0` production `npm audit` vulnerabilities, `0` `dart analyze` errors/warnings.
 
 ---
 
@@ -185,19 +190,19 @@ flutter test test/live_backend_e2e_test.dart --no-pub --no-version-check
 | **SDK Targets** | `compileSdk = 36`, `targetSdk = 36` |
 | **Supported ABIs** | `arm64-v8a`, `armeabi-v7a`, `x86_64` |
 | **Verified Size** | `200,261,767` bytes (`190.98 MB`) |
-| **SHA-256** | `319069D7385FF78A34C668C59CB634BD591CF78380916A760B60CE3AAF648353` |
-| **Device Testing Status** | Android Emulator (`sdk_gphone16k_x86_64`, API 37): **VERIFIED**; Physical Android Handset: **NOT TESTED** (see [`docs/final_handover/PHYSICAL_ANDROID_DEVICE_TEST_REPORT.md`](docs/final_handover/PHYSICAL_ANDROID_DEVICE_TEST_REPORT.md)) |
+| **SHA-256** | `9B86753A8BE8C0086041A70D4560A2F683BE036B62084A51252F33813F0721C9` *(post-`EMU-DEF-001` fix)* |
+| **Device Testing Status** | Android Emulator (`Medium_Phone_API_37.0`, API 37): **VERIFIED** (incl. offline cold-restart, auto-reconnect, camera upload, GPS, and mandatory server read-after-sync); Physical Android Handset: **NOT APPLICABLE (CANCELLED by Owner)** |
 
 ---
 
-## 12. Assignment Information
+## 12. Assignment & Final Completion Deliverables
 
 - **Course:** CSS3344 Mobile Application Development (SEP 2025/2026)
 - **Project:** Smart Inventory — Offline-First Inventory & Expiration Tracker
-- **Deliverables & Handover Reports:**
-  - Technical Report: [`docs/final_handover/MAD_TECHNICAL_REPORT.md`](docs/final_handover/MAD_TECHNICAL_REPORT.md) & [`Smart_Inventory_MAD_Technical_Report.pdf`](docs/final_handover/Smart_Inventory_MAD_Technical_Report.pdf)
-  - Assignment Compliance Matrix: [`docs/final_handover/MAD_ASSIGNMENT_FINAL_COMPLIANCE_REPORT.md`](docs/final_handover/MAD_ASSIGNMENT_FINAL_COMPLIANCE_REPORT.md)
-  - Database & Cloud Architecture: [`docs/database/`](docs/database/)
-  - Live Demonstration Guide: [`docs/final_handover/DEMONSTRATION_GUIDE.md`](docs/final_handover/DEMONSTRATION_GUIDE.md)
-  - Finalization Reports: [`docs/final_handover/THREE_PRIORITY_FINALIZATION_REPORT.md`](docs/final_handover/THREE_PRIORITY_FINALIZATION_REPORT.md)
+- **Final Completion & Security Reports:**
+  - Final Completion Report & 27-Row Scorecard: [`docs/final_security/SMART_INVENTORY_FINAL_COMPLETION_REPORT.md`](docs/final_security/SMART_INVENTORY_FINAL_COMPLETION_REPORT.md)
+  - Read-Only Security Audit & Remediation: [`docs/final_security/FINAL_READ_ONLY_SECURITY_AUDIT.md`](docs/final_security/FINAL_READ_ONLY_SECURITY_AUDIT.md), [`docs/final_security/SECURITY_REMEDIATION_REPORT.md`](docs/final_security/SECURITY_REMEDIATION_REPORT.md)
+  - Release Gate, GitHub Push & Public Deployment Reports: [`docs/final_security/FINAL_RELEASE_GATE_REPORT.md`](docs/final_security/FINAL_RELEASE_GATE_REPORT.md), [`docs/final_security/GITHUB_PUSH_REPORT.md`](docs/final_security/GITHUB_PUSH_REPORT.md), [`docs/final_security/PUBLIC_DEPLOYMENT_REPORT.md`](docs/final_security/PUBLIC_DEPLOYMENT_REPORT.md)
+  - Emulator QA & Multi-Department UAT Pack: [`docs/field_test/MULTI_DEPARTMENT_UAT_PLAN.md`](docs/field_test/MULTI_DEPARTMENT_UAT_PLAN.md), [`docs/field_test/UAT_TEST_CASES.md`](docs/field_test/UAT_TEST_CASES.md), [`docs/field_test/UAT_ISSUE_REGISTER.md`](docs/field_test/UAT_ISSUE_REGISTER.md), [`docs/field_test/UAT_FINAL_SUMMARY.md`](docs/field_test/UAT_FINAL_SUMMARY.md)
+  - Technical Report & Database Guides: [`docs/final_handover/MAD_TECHNICAL_REPORT.md`](docs/final_handover/MAD_TECHNICAL_REPORT.md), [`docs/database/`](docs/database/)
 - **Team Members:** *(Owner to fill final student names & IDs prior to submission)*

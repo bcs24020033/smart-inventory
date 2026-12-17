@@ -90,8 +90,20 @@ class MainActivity : FlutterActivity() {
                         }
 
                         override fun onLost(network: Network) {
-                            // Re-check active network because another transport (e.g. Wi-Fi -> cellular) may remain active.
-                            emitConnectivityIfChanged(events, isNetworkConnected())
+                            // Android ConnectivityManager can still return the departing network from
+                            // cm.activeNetwork briefly during onLost(); exclude it immediately and
+                            // re-verify once network teardown settles.
+                            emitConnectivityIfChanged(
+                                events,
+                                isNetworkConnected(excludingNetwork = network)
+                            )
+                            mainHandler.postDelayed({
+                                emitConnectivityIfChanged(events, isNetworkConnected())
+                            }, 300)
+                        }
+
+                        override fun onUnavailable() {
+                            emitConnectivityIfChanged(events, false)
                         }
 
                         override fun onCapabilitiesChanged(
@@ -145,9 +157,10 @@ class MainActivity : FlutterActivity() {
         super.onDestroy()
     }
 
-    private fun isNetworkConnected(): Boolean {
+    private fun isNetworkConnected(excludingNetwork: Network? = null): Boolean {
         val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
         val network = cm.activeNetwork ?: return false
+        if (excludingNetwork != null && network == excludingNetwork) return false
         val caps = cm.getNetworkCapabilities(network) ?: return false
         return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
     }
