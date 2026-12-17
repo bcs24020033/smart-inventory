@@ -19,7 +19,13 @@ from streamlit_admin.auth.rbac import (
 )
 from streamlit_admin.services.auth_service import AuthService
 from streamlit_admin.services.supabase_client import DatabaseClient
-from streamlit_admin.utils.crypto import generate_id, hash_password, utc_now_iso
+from streamlit_admin.utils.crypto import (
+    MAX_PASSWORD_LENGTH,
+    MIN_PASSWORD_LENGTH,
+    generate_id,
+    hash_password,
+    utc_now_iso,
+)
 from streamlit_admin.utils.quantity_math import DomainError
 
 
@@ -242,11 +248,17 @@ class AdminService:
             )
             now = utc_now_iso()
             if not target_user:
-                if not initial_password or len(initial_password) < 8:
+                if not initial_password or len(initial_password) < MIN_PASSWORD_LENGTH:
                     raise DomainError(
                         400,
                         "PASSWORD_REQUIRED",
-                        "User does not exist yet; provide an initial password (min 8 characters) to create the account.",
+                        f"User does not exist yet; provide an initial password (min {MIN_PASSWORD_LENGTH} characters) to create the account.",
+                    )
+                if len(initial_password) > MAX_PASSWORD_LENGTH:
+                    raise DomainError(
+                        400,
+                        "PASSWORD_TOO_LONG",
+                        f"Initial password must be at most {MAX_PASSWORD_LENGTH} characters long.",
                     )
                 new_uid = generate_id("usr")
                 tx.execute(
@@ -352,6 +364,21 @@ class AdminService:
                             "Cannot demote or revoke the sole active OWNER of a workspace (OPEN-WS-08).",
                         )
 
+            resolved_custom_role_id = (
+                (custom_role_id or None)
+                if custom_role_id is not None
+                else target["custom_role_id"]
+            )
+            if resolved_custom_role_id:
+                cr = tx.query_one(
+                    "SELECT id FROM custom_roles WHERE id = ? AND workspace_id = ?",
+                    (resolved_custom_role_id, workspace_id),
+                )
+                if not cr:
+                    raise DomainError(
+                        404, "NOT_FOUND", "Custom role not found in this workspace."
+                    )
+
             now = utc_now_iso()
             tx.execute(
                 """
@@ -362,7 +389,7 @@ class AdminService:
                 (
                     new_role,
                     new_status,
-                    custom_role_id if custom_role_id is not None else target["custom_role_id"],
+                    resolved_custom_role_id,
                     now,
                     membership_id,
                     workspace_id,

@@ -215,25 +215,52 @@ class ActorContext:
 class LoginRateLimiter:
     """Thread-safe bounded sliding-window rate limiter for admin sign-in attempts."""
 
-    def __init__(self, max_attempts: int = 8, window_seconds: int = 300) -> None:
+    def __init__(
+        self,
+        max_attempts: int = 8,
+        window_seconds: int = 300,
+        max_tracked_keys: int = 5000,
+    ) -> None:
         self.max_attempts = max_attempts
         self.window_seconds = window_seconds
+        self.max_tracked_keys = max(1, int(max_tracked_keys))
         self._lock = threading.Lock()
         self._attempts: dict[str, deque[float]] = {}
 
-    def _prune(self, key: str, now: float) -> deque[float]:
-        bucket = self._attempts.setdefault(key, deque())
+    def _prune_key(self, key: str, now: float) -> deque[float] | None:
+        bucket = self._attempts.get(key)
+        if bucket is None:
+            return None
         cutoff = now - self.window_seconds
         while bucket and bucket[0] < cutoff:
             bucket.popleft()
+        if not bucket:
+            self._attempts.pop(key, None)
+            return None
         return bucket
+
+    def _evict_if_needed(self, now: float) -> None:
+        if len(self._attempts) < self.max_tracked_keys:
+            return
+        cutoff = now - self.window_seconds
+        expired_keys = [
+            k for k, b in self._attempts.items() if not b or b[-1] < cutoff
+        ]
+        for k in expired_keys:
+            self._attempts.pop(k, None)
+        while len(self._attempts) >= self.max_tracked_keys:
+            oldest_key = min(
+                self._attempts.items(),
+                key=lambda kv: kv[1][-1] if kv[1] else 0.0,
+            )[0]
+            self._attempts.pop(oldest_key, None)
 
     def check_allowed(self, key: str) -> None:
         norm = (key or "").strip().lower()
         now = time.monotonic()
         with self._lock:
-            bucket = self._prune(norm, now)
-            if len(bucket) >= self.max_attempts:
+            bucket = self._prune_key(norm, now)
+            if bucket is not None and len(bucket) >= self.max_attempts:
                 retry_after = max(1, int(self.window_seconds - (now - bucket[0])))
                 raise DomainError(
                     429,
@@ -246,13 +273,22 @@ class LoginRateLimiter:
         norm = (key or "").strip().lower()
         now = time.monotonic()
         with self._lock:
-            bucket = self._prune(norm, now)
+            bucket = self._prune_key(norm, now)
+            if bucket is None:
+                self._evict_if_needed(now)
+                bucket = deque()
+                self._attempts[norm] = bucket
             bucket.append(now)
 
     def record_success(self, key: str) -> None:
         norm = (key or "").strip().lower()
         with self._lock:
             self._attempts.pop(norm, None)
+
+    @property
+    def tracked_key_count(self) -> int:
+        with self._lock:
+            return len(self._attempts)
 
 
 GLOBAL_LOGIN_RATE_LIMITER = LoginRateLimiter(max_attempts=8, window_seconds=300)

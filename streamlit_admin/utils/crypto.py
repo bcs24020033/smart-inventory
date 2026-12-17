@@ -19,6 +19,14 @@ SCRYPT_R = 8
 SCRYPT_P = 1
 SCRYPT_KEYLEN = 64
 SCRYPT_MAXMEM = 64 * 1024 * 1024
+MIN_PASSWORD_LENGTH = 8
+MAX_PASSWORD_LENGTH = 128
+
+# Constant-parameter dummy scrypt hash used for timing equalization when an email is unknown.
+DUMMY_SCRYPT_HASH = (
+    "scrypt$16384$8$1$00112233445566778899aabbccddeeff$"
+    + ("00" * SCRYPT_KEYLEN)
+)
 
 
 def generate_id(prefix: str) -> str:
@@ -37,8 +45,10 @@ def sha256_hex(value: str) -> str:
 
 def hash_password(password: str) -> str:
     """Hash a password using scrypt with parameters matching `backend/src/security/crypto.js`."""
-    if not isinstance(password, str) or len(password) < 8:
-        raise ValueError("Password must be at least 8 characters long.")
+    if not isinstance(password, str) or len(password) < MIN_PASSWORD_LENGTH:
+        raise ValueError(f"Password must be at least {MIN_PASSWORD_LENGTH} characters long.")
+    if len(password) > MAX_PASSWORD_LENGTH:
+        raise ValueError(f"Password must be at most {MAX_PASSWORD_LENGTH} characters long.")
     salt = secrets.token_hex(16)
     derived = hashlib.scrypt(
         password.encode("utf-8"),
@@ -54,7 +64,9 @@ def hash_password(password: str) -> str:
 
 def verify_password(password: str, stored_hash: str) -> bool:
     """Verify a plaintext password against a stored `scrypt$...` hash in constant time."""
-    if not password or not stored_hash or not isinstance(stored_hash, str):
+    if not password or not stored_hash or not isinstance(password, str) or not isinstance(stored_hash, str):
+        return False
+    if len(password) > MAX_PASSWORD_LENGTH:
         return False
     parts = stored_hash.split("$")
     if len(parts) != 6 or parts[0] != "scrypt":

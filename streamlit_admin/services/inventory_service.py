@@ -789,12 +789,35 @@ class InventoryService:
             require_permission(actor.role, "inventory:write", actor.custom_permissions_json)
             self._sweep_expired_reservations(tx, workspace_id)
 
+            loc = tx.query_one(
+                "SELECT id FROM storage_locations WHERE id = ? AND workspace_id = ? AND status = 'ACTIVE'",
+                (location_id, workspace_id),
+            )
+            if not loc:
+                raise DomainError(404, "NOT_FOUND", "Active storage location not found in this workspace.")
+
+            prod = tx.query_one(
+                "SELECT * FROM products WHERE id = ? AND workspace_id = ? AND status = 'ACTIVE'",
+                (product_id, workspace_id),
+            )
+            if not prod:
+                raise DomainError(404, "NOT_FOUND", "Active product not found in this workspace.")
+            validate_fractional_policy(
+                qty_scaled, bool(prod["allow_fractional"]), int(prod["max_decimal_places"])
+            )
+
             if physical_batch_id:
                 batch = tx.query_one(
-                    "SELECT * FROM physical_batches WHERE id = ? AND workspace_id = ?",
-                    (physical_batch_id, workspace_id),
+                    "SELECT * FROM physical_batches WHERE id = ? AND workspace_id = ? AND product_id = ?",
+                    (physical_batch_id, workspace_id, product_id),
                 )
-                if batch and int(batch.get("is_quarantined") or 0) == 1:
+                if not batch:
+                    raise DomainError(
+                        404,
+                        "NOT_FOUND",
+                        "Physical batch not found for this product in this workspace.",
+                    )
+                if int(batch.get("is_quarantined") or 0) == 1:
                     raise DomainError(
                         409, "BATCH_QUARANTINED", "Cannot reserve stock from a quarantined batch (D05)."
                     )
@@ -964,12 +987,32 @@ class InventoryService:
             validate_fractional_policy(
                 req_scaled, bool(prod["allow_fractional"]), int(prod["max_decimal_places"])
             )
+            src_loc = tx.query_one(
+                "SELECT id FROM storage_locations WHERE id = ? AND workspace_id = ? AND status = 'ACTIVE'",
+                (source_location_id, workspace_id),
+            )
+            dst_loc = tx.query_one(
+                "SELECT id FROM storage_locations WHERE id = ? AND workspace_id = ? AND status = 'ACTIVE'",
+                (destination_location_id, workspace_id),
+            )
+            if not src_loc or not dst_loc:
+                raise DomainError(
+                    404,
+                    "NOT_FOUND",
+                    "Both source and destination locations must be active and belong to this workspace.",
+                )
             if physical_batch_id:
                 batch = tx.query_one(
-                    "SELECT * FROM physical_batches WHERE id = ? AND workspace_id = ?",
-                    (physical_batch_id, workspace_id),
+                    "SELECT * FROM physical_batches WHERE id = ? AND workspace_id = ? AND product_id = ?",
+                    (physical_batch_id, workspace_id, product_id),
                 )
-                if batch and int(batch.get("is_quarantined") or 0) == 1:
+                if not batch:
+                    raise DomainError(
+                        404,
+                        "NOT_FOUND",
+                        "Physical batch not found for this product in this workspace.",
+                    )
+                if int(batch.get("is_quarantined") or 0) == 1:
                     raise DomainError(
                         409, "BATCH_QUARANTINED", "Cannot transfer a quarantined batch (D05)."
                     )

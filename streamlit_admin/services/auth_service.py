@@ -30,8 +30,24 @@ from streamlit_admin.services.supabase_client import (
     DatabaseSession,
     create_isolated_supabase_auth_client,
 )
-from streamlit_admin.utils.crypto import generate_id, hash_password, utc_now_iso, verify_password
+from streamlit_admin.utils.crypto import (
+    DUMMY_SCRYPT_HASH,
+    MAX_PASSWORD_LENGTH,
+    MIN_PASSWORD_LENGTH,
+    generate_id,
+    hash_password,
+    utc_now_iso,
+    verify_password,
+)
 from streamlit_admin.utils.quantity_math import DomainError
+
+
+def _safe_sign_out_client(sb_client: Any) -> None:
+    if sb_client is not None:
+        try:
+            sb_client.auth.sign_out()
+        except Exception:
+            pass
 
 
 class AuthService:
@@ -88,10 +104,17 @@ class AuthService:
         norm_email = (email or "").strip().lower()
         if not norm_email or not password:
             raise DomainError(400, "MISSING_CREDENTIALS", "Email and password are required.")
+        if len(password) > MAX_PASSWORD_LENGTH:
+            raise DomainError(
+                400,
+                "PASSWORD_TOO_LONG",
+                f"Password must be at most {MAX_PASSWORD_LENGTH} characters long.",
+            )
 
         self.rate_limiter.check_allowed(norm_email)
 
         auth_provider = "postgres_scrypt"
+        pending_sb_client: Any = None
         if use_supabase_auth_sdk and self.db.settings.has_supabase_auth_sdk:
             sb_client = create_isolated_supabase_auth_client(self.db.settings)
             try:
@@ -99,62 +122,71 @@ class AuthService:
                     {"email": norm_email, "password": password}
                 )
                 if not getattr(auth_resp, "user", None):
+                    _safe_sign_out_client(sb_client)
                     self.rate_limiter.record_failure(norm_email)
                     raise DomainError(401, "INVALID_CREDENTIALS", "Invalid email or password.")
-                if session_state is not None:
-                    session_state[SUPABASE_CLIENT_KEY] = sb_client
+                pending_sb_client = sb_client
                 auth_provider = "supabase_gotrue"
             except DomainError:
                 raise
             except Exception as exc:
+                _safe_sign_out_client(sb_client)
                 self.rate_limiter.record_failure(norm_email)
                 raise DomainError(
                     401, "INVALID_CREDENTIALS", "Invalid email or password."
                 ) from exc
 
-        with self.db.transaction(read_only=True) as tx:
-            user = tx.query_one(
-                """
-                SELECT id, email, display_name, password_hash, is_active
-                FROM users
-                WHERE LOWER(email) = LOWER(?)
-                """,
-                (norm_email,),
-            )
-
-            if not user:
-                self.rate_limiter.record_failure(norm_email)
-                raise DomainError(401, "INVALID_CREDENTIALS", "Invalid email or password.")
-
-            if user["id"] == GUEST_USER_ID:
-                self.rate_limiter.record_failure(norm_email)
-                raise DomainError(
-                    403,
-                    "GUEST_ADMIN_FORBIDDEN",
-                    "Guest accounts are strictly prohibited from signing into the Web Admin portal.",
+        try:
+            with self.db.transaction(read_only=True) as tx:
+                user = tx.query_one(
+                    """
+                    SELECT id, email, display_name, password_hash, is_active
+                    FROM users
+                    WHERE LOWER(email) = LOWER(?)
+                    """,
+                    (norm_email,),
                 )
 
-            if int(user.get("is_active") or 0) != 1:
-                self.rate_limiter.record_failure(norm_email)
-                raise DomainError(
-                    403,
-                    "ACCOUNT_DISABLED",
-                    "This user account is disabled.",
-                )
-
-            if auth_provider == "postgres_scrypt":
-                if not verify_password(password, str(user.get("password_hash") or "")):
+                if not user:
+                    if auth_provider == "postgres_scrypt":
+                        # Equalize response timing with constant-parameter scrypt work.
+                        verify_password(password, DUMMY_SCRYPT_HASH)
                     self.rate_limiter.record_failure(norm_email)
                     raise DomainError(401, "INVALID_CREDENTIALS", "Invalid email or password.")
 
-            admin_workspaces = self._fetch_admin_workspaces(tx, user["id"])
-            if not admin_workspaces:
-                self.rate_limiter.record_failure(norm_email)
-                raise DomainError(
-                    403,
-                    "ADMIN_ROLE_REQUIRED",
-                    "Access denied: an active OWNER, ADMIN, or MANAGER workspace role is required for the Web Admin portal.",
-                )
+                if user["id"] == GUEST_USER_ID:
+                    self.rate_limiter.record_failure(norm_email)
+                    raise DomainError(
+                        403,
+                        "GUEST_ADMIN_FORBIDDEN",
+                        "Guest accounts are strictly prohibited from signing into the Web Admin portal.",
+                    )
+
+                if int(user.get("is_active") or 0) != 1:
+                    self.rate_limiter.record_failure(norm_email)
+                    raise DomainError(
+                        403,
+                        "ACCOUNT_DISABLED",
+                        "This user account is disabled.",
+                    )
+
+                if auth_provider == "postgres_scrypt":
+                    if not verify_password(password, str(user.get("password_hash") or "")):
+                        self.rate_limiter.record_failure(norm_email)
+                        raise DomainError(401, "INVALID_CREDENTIALS", "Invalid email or password.")
+
+                admin_workspaces = self._fetch_admin_workspaces(tx, user["id"])
+                if not admin_workspaces:
+                    self.rate_limiter.record_failure(norm_email)
+                    raise DomainError(
+                        403,
+                        "ADMIN_ROLE_REQUIRED",
+                        "Access denied: an active OWNER, ADMIN, or MANAGER workspace role is required for the Web Admin portal.",
+                    )
+        except Exception:
+            # Never leave an authenticated Supabase SDK client orphaned in session_state on RBAC/DB failure.
+            _safe_sign_out_client(pending_sb_client)
+            raise
 
         self.rate_limiter.record_success(norm_email)
 
@@ -166,6 +198,8 @@ class AuthService:
             "workspaces": admin_workspaces,
         }
         if session_state is not None:
+            if pending_sb_client is not None:
+                session_state[SUPABASE_CLIENT_KEY] = pending_sb_client
             set_session(
                 session_state,
                 user_id=result["user_id"],
@@ -178,6 +212,22 @@ class AuthService:
 
     def logout(self, session_state: MutableMapping[str, Any]) -> None:
         clear_session(session_state)
+
+    def verify_live_session(self, user_id: str) -> tuple[bool, list[dict[str, Any]]]:
+        """Re-verify that a logged-in user is still active and holds at least one admin membership."""
+        if not user_id or user_id == GUEST_USER_ID:
+            return False, []
+        with self.db.transaction(read_only=True) as tx:
+            user = tx.query_one(
+                "SELECT id, is_active FROM users WHERE id = ?",
+                (user_id,),
+            )
+            if not user or int(user.get("is_active") or 0) != 1:
+                return False, []
+            workspaces = self._fetch_admin_workspaces(tx, user_id)
+            if not workspaces:
+                return False, []
+            return True, workspaces
 
     def resolve_actor(
         self,
@@ -257,9 +307,17 @@ class AuthService:
         current_password: str,
         new_password: str,
     ) -> None:
-        if len(new_password or "") < 8:
+        if len(new_password or "") < MIN_PASSWORD_LENGTH:
             raise DomainError(
-                400, "WEAK_PASSWORD", "New password must be at least 8 characters long."
+                400,
+                "WEAK_PASSWORD",
+                f"New password must be at least {MIN_PASSWORD_LENGTH} characters long.",
+            )
+        if len(new_password or "") > MAX_PASSWORD_LENGTH:
+            raise DomainError(
+                400,
+                "PASSWORD_TOO_LONG",
+                f"New password must be at most {MAX_PASSWORD_LENGTH} characters long.",
             )
         with self.db.transaction() as tx:
             user = tx.query_one(

@@ -585,6 +585,16 @@ class CatalogService:
                         "Cannot change batch_tracking_enabled after batches, balances, or stock transactions exist (POLICY-GAP-INV-01).",
                     )
 
+            if category_id is not None and category_id != existing["category_id"]:
+                cat = tx.query_one(
+                    "SELECT id FROM categories WHERE id = ? AND workspace_id = ?",
+                    (category_id, workspace_id),
+                )
+                if not cat:
+                    raise DomainError(
+                        404, "NOT_FOUND", "Category not found in this workspace."
+                    )
+
             new_cat = category_id or existing["category_id"]
             new_name = (name if name is not None else existing["name"]).strip()
             if not new_name:

@@ -6,6 +6,7 @@ separate Node.js Admin Backend required, connecting directly to Supabase Postgre
 
 from __future__ import annotations
 
+import html
 import sys
 from pathlib import Path
 
@@ -18,7 +19,11 @@ if str(_REPO_ROOT) not in sys.path:
 import streamlit as st
 
 from streamlit_admin.auth.rbac import role_has_permission
-from streamlit_admin.auth.session import get_session, switch_workspace
+from streamlit_admin.auth.session import (
+    get_session,
+    refresh_session_workspaces,
+    switch_workspace,
+)
 from streamlit_admin.components.styles import inject_theme
 from streamlit_admin.components.ui import handle_action_error, status_badge_html
 from streamlit_admin.config.settings import load_settings
@@ -149,11 +154,22 @@ def main() -> None:
         _render_login_screen(services)
         return
 
+    # Re-verify live admin access on render so revoked/disabled accounts cannot retain a stale sidebar.
+    is_live_admin, live_workspaces = services.auth.verify_live_session(session.user_id)
+    if not is_live_admin:
+        services.auth.logout(st.session_state)
+        st.warning("Your administrator session is no longer active. Please sign in again.")
+        _render_login_screen(services)
+        return
+    session = refresh_session_workspaces(st.session_state, live_workspaces) or session
+
     with st.sidebar:
         st.markdown("### 📦 Smart Inventory Admin")
+        safe_name = html.escape(str(session.display_name or ""))
+        safe_email = html.escape(str(session.email or ""))
         st.markdown(
-            f"**{session.display_name}**  \n"
-            f"`{session.email}`  \n"
+            f"**{safe_name}**  \n"
+            f"<code>{safe_email}</code>  \n"
             f"{status_badge_html(session.active_role)}",
             unsafe_allow_html=True,
         )
