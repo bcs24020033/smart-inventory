@@ -3,7 +3,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { DomainError } from '../domain/quantityMath.js';
 import { generateId } from '../security/crypto.js';
-import { resolveWorkspaceContext, recordAudit } from '../security/rbac.js';
+import {
+  resolveWorkspaceContext,
+  withAuthorizedWorkspace,
+  recordAudit,
+} from '../security/rbac.js';
 
 const MAX_UPLOAD_BYTES = 5 * 1024 * 1024; // 5 MB
 const SIGNED_URL_TTL_SECONDS = 60 * 60 * 24; // 24 hours
@@ -92,20 +96,38 @@ export function registerUploadRoutes(app, { db, env }) {
     fs.writeFileSync(fullPath, buffer);
 
     const now = new Date().toISOString();
-    (await db.execute(`
-      INSERT INTO uploaded_files (id, workspace_id, uploaded_by_user_id, mime_type, byte_size, storage_filename, original_name, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-    `, [id, ctx.workspace.id, ctx.user.id, detected.mime, buffer.length, storageFilename, originalName, now]));
+    try {
+      await db.withWorkspaceContext(
+        {
+          workspaceId: ctx.workspace.id,
+          userId: ctx.user.id,
+          asAppRole: Boolean(env.dbUseAppRole),
+        },
+        async (tx) => {
+          await tx.execute(`
+            INSERT INTO uploaded_files (id, workspace_id, uploaded_by_user_id, mime_type, byte_size, storage_filename, original_name, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+          `, [id, ctx.workspace.id, ctx.user.id, detected.mime, buffer.length, storageFilename, originalName, now]);
 
-    await recordAudit(db, {
-      workspaceId: ctx.workspace.id,
-      actorUserId: ctx.user.id,
-      actorRole: ctx.role,
-      action: 'IMAGE_UPLOADED',
-      entityType: 'uploaded_file',
-      entityId: id,
-      summary: `Uploaded ${detected.mime} (${buffer.length} bytes).`,
-    });
+          await recordAudit(tx, {
+            workspaceId: ctx.workspace.id,
+            actorUserId: ctx.user.id,
+            actorRole: ctx.role,
+            action: 'IMAGE_UPLOADED',
+            entityType: 'uploaded_file',
+            entityId: id,
+            summary: `Uploaded ${detected.mime} (${buffer.length} bytes).`,
+          });
+        },
+      );
+    } catch (err) {
+      try {
+        fs.unlinkSync(fullPath);
+      } catch {
+        // ignore cleanup error
+      }
+      throw err;
+    }
 
     const exp = Math.floor(Date.now() / 1000) + SIGNED_URL_TTL_SECONDS;
     const sig = signUploadToken(env.jwtSecret, id, ctx.workspace.id, exp);
@@ -123,25 +145,39 @@ export function registerUploadRoutes(app, { db, env }) {
   });
 
   app.get('/api/v1/uploads/:fileId', async (request, reply) => {
-    let workspaceId;
+    let meta;
     if (request.headers.authorization) {
-      const ctx = await resolveWorkspaceContext(request, db, env, { requireActive: false });
-      workspaceId = ctx.workspace.id;
+      // Authenticated Bearer path: strictly RLS-scoped via withAuthorizedWorkspace.
+      meta = await withAuthorizedWorkspace(
+        request,
+        db,
+        env,
+        { requireActive: false },
+        async (ctx, tx) =>
+          await tx.queryOne(
+            'SELECT * FROM uploaded_files WHERE id = ? AND workspace_id = ?',
+            [request.params.fileId, ctx.workspace.id],
+          ),
+      );
     } else {
+      // Non-user HMAC-signed URL path (used by <img> / Flutter Image.network where no user JWT is attached):
+      // strictly validates HMAC signature over (fileId, workspaceId, exp) and workspace non-DELETED status.
       const ws = String(request.query?.ws || '').trim();
       const exp = String(request.query?.exp || '').trim();
       const sig = String(request.query?.sig || '').trim();
       if (!verifyUploadSignature(env.jwtSecret, request.params.fileId, ws, exp, sig)) {
         throw new DomainError(401, 'UNAUTHORIZED', 'Missing Bearer token or invalid/expired signed image token.');
       }
-      const workspace = (await db.queryOne('SELECT id, status FROM workspaces WHERE id = ?', [ws]));
+      const workspace = await db.queryOne('SELECT id, status FROM workspaces WHERE id = ?', [ws]);
       if (!workspace || workspace.status === 'DELETED') {
         throw new DomainError(410, 'WORKSPACE_DELETED', 'Workspace is unavailable.');
       }
-      workspaceId = workspace.id;
+      meta = await db.queryOne(
+        'SELECT * FROM uploaded_files WHERE id = ? AND workspace_id = ?',
+        [request.params.fileId, workspace.id],
+      );
     }
 
-    const meta = (await db.queryOne('SELECT * FROM uploaded_files WHERE id = ? AND workspace_id = ?', [request.params.fileId, workspaceId]));
     if (!meta) {
       throw new DomainError(404, 'FILE_NOT_FOUND', 'File not found in this workspace.');
     }

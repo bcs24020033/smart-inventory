@@ -336,6 +336,34 @@ export async function resolveWorkspaceContext(request, db, env, { requireActive 
   };
 }
 
+/**
+ * Resolves and authorizes the caller's workspace membership (JWT + live DB session +
+ * workspace existence/status + active membership + RBAC + Guest isolation), then runs
+ * `handler(ctx, tx)` inside a single transaction-scoped RLS context using ONLY the
+ * server-validated `ctx.workspace.id` and `ctx.user.id`.
+ *
+ * When `env.dbUseAppRole` is true on PostgreSQL, `withWorkspaceContext` executes
+ * `SET LOCAL ROLE smart_inventory_app` and transaction-local `set_config(..., true)`
+ * for `app.current_workspace_id` and `app.current_user_id` before any route SQL runs.
+ */
+export async function withAuthorizedWorkspace(
+  request,
+  db,
+  env,
+  options,
+  handler,
+) {
+  const ctx = await resolveWorkspaceContext(request, db, env, options);
+  return await db.withWorkspaceContext(
+    {
+      workspaceId: ctx.workspace.id,
+      userId: ctx.user.id,
+      asAppRole: Boolean(env.dbUseAppRole),
+    },
+    async (tx) => await handler(ctx, tx),
+  );
+}
+
 export async function recordAudit(db, { workspaceId, actorUserId, actorRole, action, entityType, entityId, summary, metadata = {} }) {
   const id = generateId('aud');
   await db.execute(

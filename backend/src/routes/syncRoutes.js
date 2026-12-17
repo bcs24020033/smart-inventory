@@ -2,7 +2,7 @@ import { DomainError } from '../domain/quantityMath.js';
 import { CONFIRMED_POLICY, PROVISIONAL_TIER2_POLICY } from '../config/policy.js';
 import { canonicalPayloadHash, generateId, generateOpaqueToken, hashPassword } from '../security/crypto.js';
 import {
-  resolveWorkspaceContext,
+  withAuthorizedWorkspace,
   roleHasPermission,
   recordAudit,
   VALID_CUSTOM_PERMISSIONS,
@@ -521,9 +521,17 @@ async function dispatchSyncMutation(db, ctx, operationType, payload, expectedVer
         throw new DomainError(410, 'WORKSPACE_DELETED', 'DELETED workspace is terminal (D09).');
       }
       const now = new Date().toISOString();
-      (await db.execute('UPDATE workspaces SET status = ?, version = version + 1, updated_at = ? WHERE id = ?', [targetStatus,
-        now,
-        ctx.workspace.id,]));
+      const updateRes = await db.execute(
+        'UPDATE workspaces SET status = ?, version = version + 1, updated_at = ? WHERE id = ?',
+        [targetStatus, now, ctx.workspace.id],
+      );
+      if (updateRes.rowCount === 0) {
+        throw new DomainError(
+          403,
+          'WORKSPACE_UPDATE_DENIED',
+          'Workspace status update was denied by database security policy.',
+        );
+      }
       await recordAudit(db, {
         workspaceId: ctx.workspace.id,
         actorUserId: ctx.user.id,
@@ -552,131 +560,140 @@ async function dispatchSyncMutation(db, ctx, operationType, payload, expectedVer
 export function registerSyncRoutes(app, { db, env }) {
   // Authoritative workspace snapshot pull (supports full & incremental ?since= cursor sync)
   app.get('/api/v1/sync/pull', async (request, reply) => {
-    const ctx = await resolveWorkspaceContext(request, db, env, { requireActive: false });
-    await db.transaction(async (db) => await sweepExpiredReservations(db, ctx.workspace.id));
-    const wsId = ctx.workspace.id;
-    const serverTimestamp = new Date().toISOString();
-    const rawSince = String(request.query?.since || '').trim();
-    const isIncremental = rawSince.length > 0 && !Number.isNaN(Date.parse(rawSince));
-    const since = isIncremental ? rawSince : null;
-    const deviceId = String(
-      request.query?.deviceId || request.headers['x-device-id'] || '',
-    ).trim();
+    const snapshot = await withAuthorizedWorkspace(
+      request,
+      db,
+      env,
+      { requireActive: false },
+      async (ctx, tx) => {
+        const wsId = ctx.workspace.id;
+        await sweepExpiredReservations(tx, wsId);
+        const serverTimestamp = new Date().toISOString();
+        const rawSince = String(request.query?.since || '').trim();
+        const isIncremental = rawSince.length > 0 && !Number.isNaN(Date.parse(rawSince));
+        const since = isIncremental ? rawSince : null;
+        const deviceId = String(
+          request.query?.deviceId || request.headers['x-device-id'] || '',
+        ).trim();
 
-    if (deviceId) {
-      (await db.execute(`
-        INSERT INTO sync_cursors (id, workspace_id, user_id, device_id, last_pulled_at, last_server_seq, updated_at)
-        VALUES (?, ?, ?, ?, ?, 1, ?)
-        ON CONFLICT(workspace_id, user_id, device_id) DO UPDATE SET
-          last_pulled_at = excluded.last_pulled_at,
-          last_server_seq = sync_cursors.last_server_seq + 1,
-          updated_at = excluded.updated_at
-      `, [generateId('sc'),
-        wsId,
-        ctx.user.id,
-        deviceId,
-        serverTimestamp,
-        serverTimestamp,]));
-    }
+        if (deviceId) {
+          await tx.execute(`
+            INSERT INTO sync_cursors (id, workspace_id, user_id, device_id, last_pulled_at, last_server_seq, updated_at)
+            VALUES (?, ?, ?, ?, ?, 1, ?)
+            ON CONFLICT(workspace_id, user_id, device_id) DO UPDATE SET
+              last_pulled_at = excluded.last_pulled_at,
+              last_server_seq = sync_cursors.last_server_seq + 1,
+              updated_at = excluded.updated_at
+          `, [generateId('sc'),
+            wsId,
+            ctx.user.id,
+            deviceId,
+            serverTimestamp,
+            serverTimestamp]);
+        }
 
-    return reply.send({
-      serverTimestamp,
-      syncMode: isIncremental ? 'INCREMENTAL' : 'FULL',
-      since,
-      cursor: serverTimestamp,
-      workspace: ctx.workspace,
-      role: ctx.role,
-      units: (await db.queryAll('SELECT * FROM units_of_measure ORDER BY code ASC')),
-      unitConversions: (await db.queryAll('SELECT * FROM unit_conversions ORDER BY created_at ASC')),
-      warehouses: cloneRows(
-        isIncremental
-          ? (await db.queryAll('SELECT * FROM warehouses WHERE workspace_id = ? AND updated_at > ?', [wsId, since]))
-          : (await db.queryAll('SELECT * FROM warehouses WHERE workspace_id = ?', [wsId])),
-      ),
-      locations: cloneRows(
-        isIncremental
-          ? (await db.queryAll('SELECT * FROM storage_locations WHERE workspace_id = ? AND updated_at > ?', [wsId, since]))
-          : (await db.queryAll('SELECT * FROM storage_locations WHERE workspace_id = ?', [wsId])),
-      ),
-      categories: cloneRows(
-        isIncremental
-          ? (await db.queryAll('SELECT * FROM categories WHERE workspace_id = ? AND updated_at > ?', [wsId, since]))
-          : (await db.queryAll('SELECT * FROM categories WHERE workspace_id = ?', [wsId])),
-      ),
-      products: cloneRows(
-        isIncremental
-          ? (await db.queryAll('SELECT * FROM products WHERE workspace_id = ? AND updated_at > ?', [wsId, since]))
-          : (await db.queryAll('SELECT * FROM products WHERE workspace_id = ?', [wsId])),
-      ),
-      packaging: cloneRows(
-        isIncremental
-          ? (await db.queryAll('SELECT * FROM product_packaging_configurations WHERE workspace_id = ? AND effective_from > ?', [wsId, since]))
-          : (await db.queryAll('SELECT * FROM product_packaging_configurations WHERE workspace_id = ?', [wsId])),
-      ),
-      batches: cloneRows(
-        isIncremental
-          ? (await db.queryAll('SELECT * FROM physical_batches WHERE workspace_id = ? AND updated_at > ?', [wsId, since]))
-          : (await db.queryAll('SELECT * FROM physical_batches WHERE workspace_id = ?', [wsId])),
-      ),
-      balances: cloneRows(
-        isIncremental
-          ? (await db.queryAll('SELECT * FROM inventory_balances WHERE workspace_id = ? AND updated_at > ?', [wsId, since]))
-          : (await db.queryAll('SELECT * FROM inventory_balances WHERE workspace_id = ?', [wsId])),
-      ),
-      reservations: cloneRows(
-        isIncremental
-          ? (await db.queryAll('SELECT * FROM inventory_reservations WHERE workspace_id = ? AND updated_at > ?', [wsId, since]))
-          : (await db.queryAll('SELECT * FROM inventory_reservations WHERE workspace_id = ?', [wsId])),
-      ),
-      transactions: cloneRows(
-        isIncremental
-          ? (await db.queryAll('SELECT * FROM stock_transactions WHERE workspace_id = ? AND created_at > ? ORDER BY created_at DESC LIMIT 200', [wsId, since]))
-          : (await db.queryAll('SELECT * FROM stock_transactions WHERE workspace_id = ? ORDER BY created_at DESC LIMIT 200', [wsId])),
-      ),
-      transfers: cloneRows(
-        isIncremental
-          ? (await db.queryAll('SELECT * FROM stock_transfers WHERE workspace_id = ? AND updated_at > ? ORDER BY created_at DESC', [wsId, since]))
-          : (await db.queryAll('SELECT * FROM stock_transfers WHERE workspace_id = ? ORDER BY created_at DESC', [wsId])),
-      ),
-      members: cloneRows(
-        isIncremental
-          ? (await db.queryAll(`
-              SELECT m.*, u.email, u.display_name
-              FROM workspace_memberships m JOIN users u ON u.id = m.user_id
-              WHERE m.workspace_id = ? AND m.updated_at > ?
-            `, [wsId, since]))
-          : (await db.queryAll(`
-              SELECT m.*, u.email, u.display_name
-              FROM workspace_memberships m JOIN users u ON u.id = m.user_id
-              WHERE m.workspace_id = ?
-            `, [wsId])),
-      ),
-      customRoles: (await db.queryAll('SELECT * FROM custom_roles WHERE workspace_id = ?', [wsId])),
-      notifications: cloneRows(
-        isIncremental
-          ? (await db.queryAll(`
-              SELECT n.*, CASE WHEN nr.user_id IS NOT NULL THEN 1 ELSE 0 END AS is_read
-              FROM notifications n
-              LEFT JOIN notification_reads nr ON nr.notification_id = n.id AND nr.user_id = ?
-              WHERE n.workspace_id = ? AND n.created_at > ?
-              ORDER BY n.created_at DESC LIMIT 100
-            `, [ctx.user.id, wsId, since]))
-          : (await db.queryAll(`
-              SELECT n.*, CASE WHEN nr.user_id IS NOT NULL THEN 1 ELSE 0 END AS is_read
-              FROM notifications n
-              LEFT JOIN notification_reads nr ON nr.notification_id = n.id AND nr.user_id = ?
-              WHERE n.workspace_id = ?
-              ORDER BY n.created_at DESC LIMIT 100
-            `, [ctx.user.id, wsId])),
-      ),
-      auditLogs: roleHasPermission(ctx.role, 'audit:read', ctx.customPermissions)
-        ? cloneRows(
+        return {
+          serverTimestamp,
+          syncMode: isIncremental ? 'INCREMENTAL' : 'FULL',
+          since,
+          cursor: serverTimestamp,
+          workspace: ctx.workspace,
+          role: ctx.role,
+          units: await tx.queryAll('SELECT * FROM units_of_measure ORDER BY code ASC'),
+          unitConversions: await tx.queryAll('SELECT * FROM unit_conversions ORDER BY created_at ASC'),
+          warehouses: cloneRows(
             isIncremental
-              ? (await db.queryAll('SELECT * FROM audit_logs WHERE workspace_id = ? AND created_at > ? ORDER BY created_at DESC LIMIT 100', [wsId, since]))
-              : (await db.queryAll('SELECT * FROM audit_logs WHERE workspace_id = ? ORDER BY created_at DESC LIMIT 100', [wsId])),
-          )
-        : [],
-    });
+              ? await tx.queryAll('SELECT * FROM warehouses WHERE workspace_id = ? AND updated_at > ?', [wsId, since])
+              : await tx.queryAll('SELECT * FROM warehouses WHERE workspace_id = ?', [wsId]),
+          ),
+          locations: cloneRows(
+            isIncremental
+              ? await tx.queryAll('SELECT * FROM storage_locations WHERE workspace_id = ? AND updated_at > ?', [wsId, since])
+              : await tx.queryAll('SELECT * FROM storage_locations WHERE workspace_id = ?', [wsId]),
+          ),
+          categories: cloneRows(
+            isIncremental
+              ? await tx.queryAll('SELECT * FROM categories WHERE workspace_id = ? AND updated_at > ?', [wsId, since])
+              : await tx.queryAll('SELECT * FROM categories WHERE workspace_id = ?', [wsId]),
+          ),
+          products: cloneRows(
+            isIncremental
+              ? await tx.queryAll('SELECT * FROM products WHERE workspace_id = ? AND updated_at > ?', [wsId, since])
+              : await tx.queryAll('SELECT * FROM products WHERE workspace_id = ?', [wsId]),
+          ),
+          packaging: cloneRows(
+            isIncremental
+              ? await tx.queryAll('SELECT * FROM product_packaging_configurations WHERE workspace_id = ? AND effective_from > ?', [wsId, since])
+              : await tx.queryAll('SELECT * FROM product_packaging_configurations WHERE workspace_id = ?', [wsId]),
+          ),
+          batches: cloneRows(
+            isIncremental
+              ? await tx.queryAll('SELECT * FROM physical_batches WHERE workspace_id = ? AND updated_at > ?', [wsId, since])
+              : await tx.queryAll('SELECT * FROM physical_batches WHERE workspace_id = ?', [wsId]),
+          ),
+          balances: cloneRows(
+            isIncremental
+              ? await tx.queryAll('SELECT * FROM inventory_balances WHERE workspace_id = ? AND updated_at > ?', [wsId, since])
+              : await tx.queryAll('SELECT * FROM inventory_balances WHERE workspace_id = ?', [wsId]),
+          ),
+          reservations: cloneRows(
+            isIncremental
+              ? await tx.queryAll('SELECT * FROM inventory_reservations WHERE workspace_id = ? AND updated_at > ?', [wsId, since])
+              : await tx.queryAll('SELECT * FROM inventory_reservations WHERE workspace_id = ?', [wsId]),
+          ),
+          transactions: cloneRows(
+            isIncremental
+              ? await tx.queryAll('SELECT * FROM stock_transactions WHERE workspace_id = ? AND created_at > ? ORDER BY created_at DESC LIMIT 200', [wsId, since])
+              : await tx.queryAll('SELECT * FROM stock_transactions WHERE workspace_id = ? ORDER BY created_at DESC LIMIT 200', [wsId]),
+          ),
+          transfers: cloneRows(
+            isIncremental
+              ? await tx.queryAll('SELECT * FROM stock_transfers WHERE workspace_id = ? AND updated_at > ? ORDER BY created_at DESC', [wsId, since])
+              : await tx.queryAll('SELECT * FROM stock_transfers WHERE workspace_id = ? ORDER BY created_at DESC', [wsId]),
+          ),
+          members: cloneRows(
+            isIncremental
+              ? await tx.queryAll(`
+                  SELECT m.*, u.email, u.display_name
+                  FROM workspace_memberships m JOIN users u ON u.id = m.user_id
+                  WHERE m.workspace_id = ? AND m.updated_at > ?
+                `, [wsId, since])
+              : await tx.queryAll(`
+                  SELECT m.*, u.email, u.display_name
+                  FROM workspace_memberships m JOIN users u ON u.id = m.user_id
+                  WHERE m.workspace_id = ?
+                `, [wsId]),
+          ),
+          customRoles: await tx.queryAll('SELECT * FROM custom_roles WHERE workspace_id = ?', [wsId]),
+          notifications: cloneRows(
+            isIncremental
+              ? await tx.queryAll(`
+                  SELECT n.*, CASE WHEN nr.user_id IS NOT NULL THEN 1 ELSE 0 END AS is_read
+                  FROM notifications n
+                  LEFT JOIN notification_reads nr ON nr.notification_id = n.id AND nr.user_id = ?
+                  WHERE n.workspace_id = ? AND n.created_at > ?
+                  ORDER BY n.created_at DESC LIMIT 100
+                `, [ctx.user.id, wsId, since])
+              : await tx.queryAll(`
+                  SELECT n.*, CASE WHEN nr.user_id IS NOT NULL THEN 1 ELSE 0 END AS is_read
+                  FROM notifications n
+                  LEFT JOIN notification_reads nr ON nr.notification_id = n.id AND nr.user_id = ?
+                  WHERE n.workspace_id = ?
+                  ORDER BY n.created_at DESC LIMIT 100
+                `, [ctx.user.id, wsId]),
+          ),
+          auditLogs: roleHasPermission(ctx.role, 'audit:read', ctx.customPermissions)
+            ? cloneRows(
+                isIncremental
+                  ? await tx.queryAll('SELECT * FROM audit_logs WHERE workspace_id = ? AND created_at > ? ORDER BY created_at DESC LIMIT 100', [wsId, since])
+                  : await tx.queryAll('SELECT * FROM audit_logs WHERE workspace_id = ? ORDER BY created_at DESC LIMIT 100', [wsId]),
+              )
+            : [],
+        };
+      },
+    );
+
+    return reply.send(snapshot);
   });
 
   // Idempotent Sync Mutation Endpoint (D24, D26, D27, IETF Idempotency-Key)
@@ -686,117 +703,159 @@ export function registerSyncRoutes(app, { db, env }) {
     const payload = body.payload || {};
     const opUpper = operationType.toUpperCase();
 
-    const ctx = await resolveWorkspaceContext(request, db, env, {
-      requireActive: opUpper !== 'WORKSPACE_STATUS' && opUpper !== 'NOTIFICATION_READ',
-    });
+    const outcome = await withAuthorizedWorkspace(
+      request,
+      db,
+      env,
+      {
+        requireActive: opUpper !== 'WORKSPACE_STATUS' && opUpper !== 'NOTIFICATION_READ',
+      },
+      async (ctx, tx) => {
+        const idempotencyKey = String(request.headers['idempotency-key'] || '').trim();
+        if (!idempotencyKey || idempotencyKey.length < 8) {
+          throw new DomainError(400, 'MISSING_IDEMPOTENCY_KEY', 'Idempotency-Key header (min 8 chars) is required (D24).');
+        }
 
-    const idempotencyKey = String(request.headers['idempotency-key'] || '').trim();
-    if (!idempotencyKey || idempotencyKey.length < 8) {
-      throw new DomainError(400, 'MISSING_IDEMPOTENCY_KEY', 'Idempotency-Key header (min 8 chars) is required (D24).');
-    }
+        if (!operationType) {
+          throw new DomainError(400, 'MISSING_OPERATION_TYPE', 'operationType is required.');
+        }
 
-    if (!operationType) {
-      throw new DomainError(400, 'MISSING_OPERATION_TYPE', 'operationType is required.');
-    }
+        // FAUD-MED-04: X-Payload-Hash is mandatory
+        const headerHash = request.headers['x-payload-hash'] ? String(request.headers['x-payload-hash']).trim().toLowerCase() : null;
+        if (!headerHash) {
+          throw new DomainError(400, 'MISSING_PAYLOAD_HASH', 'X-Payload-Hash header is required for sync mutations (D24).');
+        }
 
-    // FAUD-MED-04: X-Payload-Hash is mandatory
-    const headerHash = request.headers['x-payload-hash'] ? String(request.headers['x-payload-hash']).trim().toLowerCase() : null;
-    if (!headerHash) {
-      throw new DomainError(400, 'MISSING_PAYLOAD_HASH', 'X-Payload-Hash header is required for sync mutations (D24).');
-    }
+        const computedHash = canonicalPayloadHash({ operationType, payload });
+        if (headerHash !== computedHash) {
+          throw new DomainError(
+            422,
+            'PAYLOAD_HASH_MISMATCH',
+            'X-Payload-Hash header does not match canonical payload hash (D24).',
+          );
+        }
 
-    const computedHash = canonicalPayloadHash({ operationType, payload });
-    if (headerHash !== computedHash) {
-      throw new DomainError(
-        422,
-        'PAYLOAD_HASH_MISMATCH',
-        'X-Payload-Hash header does not match canonical payload hash (D24).',
-      );
-    }
-
-    const existing = (await db.queryOne('SELECT * FROM sync_idempotency_keys WHERE idempotency_key = ?', [idempotencyKey]));
-    if (existing) {
-      if (existing.workspace_id !== ctx.workspace.id) {
-        throw new DomainError(403, 'IDEMPOTENCY_KEY_SCOPE_MISMATCH', 'Idempotency-Key belongs to another workspace.');
-      }
-      if (existing.payload_hash !== computedHash) {
-        throw new DomainError(
-          409,
-          'IDEMPOTENCY_PAYLOAD_MISMATCH',
-          'Idempotency-Key was previously used with a different payload (D24/D27).',
+        const existing = await tx.queryOne(
+          'SELECT * FROM sync_idempotency_keys WHERE idempotency_key = ?',
+          [idempotencyKey],
         );
-      }
-      if (existing.state === 'PROCESSING') {
-        return reply.code(409).send({
-          error: 'MUTATION_IN_PROGRESS',
-          message: 'Mutation with this Idempotency-Key is currently processing.',
-        });
-      }
-      const cached = JSON.parse(existing.response_json || '{}');
-      return reply.code(existing.status_code || 200).send({
-        ...cached,
-        syncAck: {
-          ...(cached.syncAck || {}),
-          idempotencyKey,
-          replayed: true,
-        },
-      });
+        if (existing) {
+          if (existing.workspace_id !== ctx.workspace.id) {
+            throw new DomainError(403, 'IDEMPOTENCY_KEY_SCOPE_MISMATCH', 'Idempotency-Key belongs to another workspace.');
+          }
+          if (existing.payload_hash !== computedHash) {
+            throw new DomainError(
+              409,
+              'IDEMPOTENCY_PAYLOAD_MISMATCH',
+              'Idempotency-Key was previously used with a different payload (D24/D27).',
+            );
+          }
+          if (existing.state === 'PROCESSING') {
+            return {
+              statusCode: 409,
+              body: {
+                error: 'MUTATION_IN_PROGRESS',
+                message: 'Mutation with this Idempotency-Key is currently processing.',
+              },
+            };
+          }
+          const cached = JSON.parse(existing.response_json || '{}');
+          return {
+            statusCode: existing.status_code || 200,
+            body: {
+              ...cached,
+              syncAck: {
+                ...(cached.syncAck || {}),
+                idempotencyKey,
+                replayed: true,
+              },
+            },
+          };
+        }
+
+        const expectedVersion = parseExpectedVersion(request, payload);
+        const now = new Date().toISOString();
+        // Claim key in PROCESSING state inside a savepoint so PK collision with another
+        // workspace's RLS-hidden key translates cleanly into 403 IDEMPOTENCY_KEY_SCOPE_MISMATCH.
+        try {
+          await tx.transaction(async (claimTx) => {
+            await claimTx.execute(`
+              INSERT INTO sync_idempotency_keys (
+                idempotency_key, workspace_id, user_id, operation_type, payload_hash, state, status_code, response_json, created_at, updated_at
+              ) VALUES (?, ?, ?, ?, ?, 'PROCESSING', NULL, NULL, ?, ?)
+            `, [idempotencyKey, ctx.workspace.id, ctx.user.id, operationType, computedHash, now, now]);
+          });
+        } catch (claimErr) {
+          if (
+            claimErr instanceof DomainError &&
+            (claimErr.code === 'DUPLICATE_RECORD' || claimErr.code === 'UNIQUE_VIOLATION')
+          ) {
+            throw new DomainError(
+              403,
+              'IDEMPOTENCY_KEY_SCOPE_MISMATCH',
+              'Idempotency-Key belongs to another workspace or is already claimed.',
+            );
+          }
+          throw claimErr;
+        }
+
+        try {
+          // Execute mutation inside a nested SAVEPOINT so a 4xx DomainError rolls back
+          // all domain writes while keeping the outer RLS transaction alive to persist FAILED state.
+          const data = await tx.transaction(async (mutationTx) =>
+            await dispatchSyncMutation(mutationTx, ctx, operationType, payload, expectedVersion),
+          );
+          const responsePayload = {
+            ok: true,
+            operationType,
+            data,
+            syncAck: {
+              idempotencyKey,
+              replayed: false,
+              serverTimestamp: new Date().toISOString(),
+              entityVersion:
+                data?.balance?.version ??
+                data?.transfer?.version ??
+                data?.product?.version ??
+                data?.batch?.version ??
+                data?.category?.version ??
+                data?.workspace?.version ??
+                1,
+            },
+          };
+          await tx.execute(`
+            UPDATE sync_idempotency_keys
+            SET state = 'COMPLETED', status_code = 200, response_json = ?, updated_at = ?
+            WHERE idempotency_key = ?
+          `, [JSON.stringify(responsePayload), new Date().toISOString(), idempotencyKey]);
+
+          return { statusCode: 200, body: responsePayload };
+        } catch (err) {
+          const status = err instanceof DomainError ? err.statusCode : 500;
+          if (status >= 500) {
+            // Re-throw inside outer transaction so PostgreSQL/SQLite atomically rolls back
+            // both the domain mutation and the PROCESSING idempotency key row.
+            throw err;
+          }
+          const errBody = {
+            error: err instanceof DomainError ? err.code : 'INTERNAL_ERROR',
+            message: err.message,
+          };
+          await tx.execute(`
+            UPDATE sync_idempotency_keys
+            SET state = 'FAILED', status_code = ?, response_json = ?, updated_at = ?
+            WHERE idempotency_key = ?
+          `, [status, JSON.stringify(errBody), new Date().toISOString(), idempotencyKey]);
+          // Return errorToThrow so outer transaction COMMITS the FAILED idempotency record
+          // before Fastify sends the deterministic 4xx DomainError response.
+          return { errorToThrow: err };
+        }
+      },
+    );
+
+    if (outcome.errorToThrow) {
+      throw outcome.errorToThrow;
     }
-
-    const expectedVersion = parseExpectedVersion(request, payload);
-    const now = new Date().toISOString();
-    // Claim key in PROCESSING state before executing mutation
-    (await db.execute(`
-      INSERT INTO sync_idempotency_keys (
-        idempotency_key, workspace_id, user_id, operation_type, payload_hash, state, status_code, response_json, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, 'PROCESSING', NULL, NULL, ?, ?)
-    `, [idempotencyKey, ctx.workspace.id, ctx.user.id, operationType, computedHash, now, now]));
-
-    try {
-      const data = await db.transaction(async (db) =>
-        await dispatchSyncMutation(db, ctx, operationType, payload, expectedVersion),
-      );
-      const responsePayload = {
-        ok: true,
-        operationType,
-        data,
-        syncAck: {
-          idempotencyKey,
-          replayed: false,
-          serverTimestamp: new Date().toISOString(),
-          entityVersion:
-            data?.balance?.version ??
-            data?.transfer?.version ??
-            data?.product?.version ??
-            data?.batch?.version ??
-            data?.category?.version ??
-            data?.workspace?.version ??
-            1,
-        },
-      };
-      (await db.execute(`
-        UPDATE sync_idempotency_keys
-        SET state = 'COMPLETED', status_code = 200, response_json = ?, updated_at = ?
-        WHERE idempotency_key = ?
-      `, [JSON.stringify(responsePayload), new Date().toISOString(), idempotencyKey]));
-
-      return reply.code(200).send(responsePayload);
-    } catch (err) {
-      const status = err instanceof DomainError ? err.statusCode : 500;
-      const errBody = {
-        error: err instanceof DomainError ? err.code : 'INTERNAL_ERROR',
-        message: err.message,
-      };
-      if (status >= 500) {
-        (await db.execute('DELETE FROM sync_idempotency_keys WHERE idempotency_key = ?', [idempotencyKey]));
-      } else {
-        (await db.execute(`
-          UPDATE sync_idempotency_keys
-          SET state = 'FAILED', status_code = ?, response_json = ?, updated_at = ?
-          WHERE idempotency_key = ?
-        `, [status, JSON.stringify(errBody), new Date().toISOString(), idempotencyKey]));
-      }
-      throw err;
-    }
+    return reply.code(outcome.statusCode).send(outcome.body);
   });
 }

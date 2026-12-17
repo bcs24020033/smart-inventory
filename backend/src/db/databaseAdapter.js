@@ -261,6 +261,7 @@ export class PostgresDatabaseAdapter {
     const client =
       typeof this.raw.connect === 'function' ? await this.raw.connect() : this.raw;
     const shouldRelease = typeof this.raw.connect === 'function';
+    let releaseErr = null;
     try {
       await client.query('BEGIN');
       const scoped = new PostgresDatabaseAdapter(client, {
@@ -274,38 +275,39 @@ export class PostgresDatabaseAdapter {
     } catch (err) {
       try {
         await client.query('ROLLBACK');
-      } catch {
-        // ignore rollback failure
+      } catch (rbErr) {
+        // Signal pg.Pool to destroy the connection if ROLLBACK itself fails,
+        // preventing any dirty transaction state or role from leaking back into the pool.
+        releaseErr = rbErr;
       }
       throw mapPostgresError(err);
     } finally {
       if (shouldRelease && typeof client.release === 'function') {
-        client.release();
+        client.release(releaseErr || undefined);
       }
     }
   }
 
   /**
    * Executes a transaction with PostgreSQL RLS tenant session variables set via
-   * `SET LOCAL`, compatible with Supavisor Transaction Mode & Session Mode.
+   * `SET LOCAL` / `set_config(..., true)`, compatible with Supavisor Transaction Mode
+   * & Session Mode. Automatically resets role and context upon COMMIT or ROLLBACK.
    */
   async withWorkspaceContext({ workspaceId, userId, asAppRole = false }, fn) {
     return this.transaction(async (tx) => {
       if (asAppRole) {
         await tx.execute('SET LOCAL ROLE smart_inventory_app');
       }
-      if (workspaceId) {
-        await tx.queryOne(
-          "SELECT set_config('app.current_workspace_id', ?, true)",
-          [String(workspaceId)],
-        );
-      }
-      if (userId) {
-        await tx.queryOne(
-          "SELECT set_config('app.current_user_id', ?, true)",
-          [String(userId)],
-        );
-      }
+      // Always set both transaction-local GUCs (empty string normalizes to NULL in
+      // app_current_workspace_id() / app_current_user_id() so missing context fails closed).
+      await tx.queryOne(
+        "SELECT set_config('app.current_workspace_id', ?, true)",
+        [workspaceId ? String(workspaceId) : ''],
+      );
+      await tx.queryOne(
+        "SELECT set_config('app.current_user_id', ?, true)",
+        [userId ? String(userId) : ''],
+      );
       return await fn(tx);
     });
   }

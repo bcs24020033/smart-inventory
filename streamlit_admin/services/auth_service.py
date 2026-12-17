@@ -137,7 +137,12 @@ class AuthService:
                 ) from exc
 
         try:
-            with self.db.transaction(read_only=True) as tx:
+            # Pre-workspace authentication & membership discovery spans all of the
+            # user's workspaces before a single active workspace_id is selected;
+            # opting out of `SET LOCAL ROLE smart_inventory_app` here avoids the
+            # workspace_memberships NULL-context RLS deadlock (RLS-DEF-001) while
+            # every workspace-scoped query enforces `smart_inventory_app` RLS.
+            with self.db.transaction(read_only=True, force_app_role=False) as tx:
                 user = tx.query_one(
                     """
                     SELECT id, email, display_name, password_hash, is_active
@@ -217,7 +222,9 @@ class AuthService:
         """Re-verify that a logged-in user is still active and holds at least one admin membership."""
         if not user_id or user_id == GUEST_USER_ID:
             return False, []
-        with self.db.transaction(read_only=True) as tx:
+        # Cross-workspace active-membership verification runs across all of the
+        # user's workspaces (RLS-DEF-001 bootstrap scope).
+        with self.db.transaction(read_only=True, force_app_role=False) as tx:
             user = tx.query_one(
                 "SELECT id, is_active FROM users WHERE id = ?",
                 (user_id,),
@@ -298,7 +305,8 @@ class AuthService:
         )
 
     def list_user_admin_workspaces(self, user_id: str) -> list[dict[str, Any]]:
-        with self.db.transaction(read_only=True) as tx:
+        # Cross-workspace discovery before workspace selection (RLS-DEF-001).
+        with self.db.transaction(read_only=True, force_app_role=False) as tx:
             return self._fetch_admin_workspaces(tx, user_id)
 
     def change_password(

@@ -109,7 +109,10 @@ class AdminService:
         if user_id == GUEST_USER_ID:
             raise DomainError(403, "GUEST_ADMIN_FORBIDDEN", "Guests cannot create workspaces.")
 
-        with self.db.transaction(user_id=user_id) as tx:
+        # Initial workspace + OWNER membership bootstrap creates the very first
+        # workspace_memberships row before app_is_active_workspace_member(ws_id)
+        # can evaluate true (RLS-DEF-001).
+        with self.db.transaction(user_id=user_id, force_app_role=False) as tx:
             user = tx.query_one(
                 "SELECT id, is_active FROM users WHERE id = ?",
                 (user_id,),

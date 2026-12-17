@@ -91,6 +91,10 @@ export function loadEnv(overrides = {}) {
     overrides.autoMigrate !== undefined
       ? Boolean(overrides.autoMigrate)
       : process.env.AUTO_MIGRATE === 'true';
+  const dbUseAppRole =
+    overrides.dbUseAppRole !== undefined
+      ? Boolean(overrides.dbUseAppRole)
+      : process.env.DB_USE_APP_ROLE === 'true';
   const supabaseDbSsl = String(
     overrides.supabaseDbSsl ??
       process.env.SUPABASE_DB_SSL ??
@@ -225,6 +229,7 @@ export function loadEnv(overrides = {}) {
     dbDriver,
     dbAdapter,
     autoMigrate,
+    dbUseAppRole,
     databaseUrl,
     supabaseDbSsl,
     supabaseCaCertPath,
